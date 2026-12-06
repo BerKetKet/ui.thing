@@ -30,3 +30,14 @@ Write the answer under `Answer`, change `Status` to `answered`, and if the answe
 ## Questions
 
 (none yet)
+
+### Q-Rediet-1 (open)   2026-12-07
+Task / phase: Phase 2 task 3 (SyncPlanner)
+Question: When mine == base == remote, should the planner return `NothingToDo` or `RememberHash(mine)`?
+Context: The table in EXECUTION-PLAN 4.3 lists `remote == mine -> RememberHash(mine)` above `remote == base and mine == base -> Nothing`. With "first match wins", the Nothing row can never be reached (if remote == base and mine == base, then remote == mine and row 2 already fired). The plan also names "mine == base == remote" as an edge case to test, so the intent is unclear.
+Options: A) Follow the table literally: RememberHash(mine) there; the Nothing row is dead. Cost: a redundant SharedPreferences write on every no-change sync. B) Split row 2: `remote == mine` gives NothingToDo when base == mine, else RememberHash(mine). Same end state, no redundant write, and the Nothing row becomes reachable. C) Delete the Nothing row from the plan.
+My recommendation: B. Behavior is identical (remembering the same hash is a no-op), the reviewer can still re-derive the table, and the coordinator can skip work when nothing changed.
+Assumed meanwhile: B, implemented in SyncPlanner.kt and covered by `allThreeEqual_nothingToDo`. Changing to A is a one-line edit plus one test assertion.
+
+Answer (<who>, <date>): 
+Status: open
