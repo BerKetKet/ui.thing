@@ -31,6 +31,8 @@ It is not a product. Supporting other users is a non-goal.
 ## Docs
 
 - `docs/HANDOFF.md`: start here when picking the project up in a new session.
+- `docs/EXECUTION-PLAN.md`: the detailed, phased implementation plan (unlock, Koofr sync, editing, TOTP, biometrics) with acceptance checks. Hand this to the session that implements it.
+- `docs/PROGRESS.md`: per-phase reports written by the implementer, read by the reviewer.
 - `docs/PLAN.md`: roadmap and every decision with its reasoning.
 - `docs/ARCHITECTURE.md`: layers, UI module, engine facts, sync design, Koofr API notes, and a map of the reference code to port.
 - `docs/UI-SPEC.md`: the UI specification and the `VaultRepository` contract.

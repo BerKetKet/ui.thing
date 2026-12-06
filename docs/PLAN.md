@@ -51,9 +51,9 @@ Single-user project (see `README.md`). Each decision lists what was chosen and w
 1. [x] UI app, inspected, de-Googled, runs on device
 2. [x] Rename to Digitalis, `rx.beta.blocker`
 3. [~] Toolchain moved to the engine's and `:database` / `:crypto` vendored with LICENSE and NOTICE (assembled on branch `engine`, awaiting a build check on the device machine)
-4. [ ] Unlock screen and read-only real `VaultRepository`
-5. [ ] Koofr sync port (login, find-or-create default database, download-merge-upload)
-6. [ ] Save, edit, delete; real TOTP; biometrics; settings and log out
+4. [ ] Unlock screen and read-only real `VaultRepository` (EXECUTION-PLAN phase 1)
+5. [ ] Koofr sync port: login, restore, download-merge-upload (EXECUTION-PLAN phase 2; find-or-create is replaced by restore-only, decision D7)
+6. [ ] Save, edit, delete; real TOTP; Aegis import; biometrics; settings and log out (EXECUTION-PLAN phases 3 to 5)
 7. [ ] Clipboard clearing owned by the engine, Home state preserved across Settings
 8. [ ] SMS and notification code capture, intent window
 9. [ ] Gmail IMAP fetch and magic-link chips
