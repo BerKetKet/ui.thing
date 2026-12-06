@@ -1,4 +1,4 @@
-package com.example
+package rx.beta.blocker
 
 import android.graphics.Color
 import android.os.Bundle

@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "rx.beta.blocker"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.vaultui.kxpqzm"
+    applicationId = "rx.beta.blocker"
     minSdk = 23
     targetSdk = 36
     versionCode = 1
