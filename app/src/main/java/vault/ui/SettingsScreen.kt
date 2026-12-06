@@ -1,0 +1,384 @@
+package vault.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+data class PermissionStatusRow(
+    val id: String,
+    val label: String,
+    val status: String,
+)
+
+data class SettingsUiState(
+    val koofrStatus: String,
+    val magicLinkSenders: List<String>,
+    val gmailImapPassword: String,
+    val permissions: List<PermissionStatusRow>,
+    val lockTimeout: String,
+    val lockTimeoutOptions: List<String>,
+)
+
+data class SettingsCallbacks(
+    val onKoofrAction: () -> Unit,
+    val onAddMagicLinkSender: (String) -> Unit,
+    val onRemoveMagicLinkSender: (String) -> Unit,
+    val onSaveGmailImapPassword: (String) -> Unit,
+    val onPermissionClick: (String) -> Unit,
+    val onSelectLockTimeout: (String) -> Unit,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    state: SettingsUiState,
+    callbacks: SettingsCallbacks,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onBack)
+
+    var newSenderInput by remember { mutableStateOf("") }
+    var imapPasswordInput by remember(state.gmailImapPassword) {
+        mutableStateOf(state.gmailImapPassword)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(VaultColors.Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .noRippleClickable(onClick = onBack)
+                    .testTag("settings_back_button")
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Back to vault"
+                    },
+            ) {
+                BackGlyph(
+                    color = VaultColors.Text,
+                    contentDescriptionText = "Back to vault",
+                    size = 18.dp,
+                )
+            }
+            BasicText(
+                text = "Settings",
+                style = TextStyle(
+                    color = VaultColors.Text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Default,
+                ),
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+
+        VaultDivider()
+
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+            ) {
+                SettingsSectionHeader("Koofr")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                ) {
+                    BasicText(
+                        text = state.koofrStatus,
+                        style = TextStyle(
+                            color = VaultColors.Text,
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_koofr_status"),
+                    )
+                    VaultActionButton(
+                        label = "Sync",
+                        style = ButtonStyle.Secondary,
+                        onClick = callbacks.onKoofrAction,
+                        tag = "settings_koofr_action",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                VaultDivider()
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SettingsSectionHeader("Magic-link senders")
+                if (state.magicLinkSenders.isEmpty()) {
+                    BasicText(
+                        text = "No senders configured",
+                        style = TextStyle(
+                            color = VaultColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    state.magicLinkSenders.forEach { sender ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .padding(vertical = 4.dp),
+                        ) {
+                            BasicText(
+                                text = sender,
+                                style = TextStyle(
+                                    color = VaultColors.Text,
+                                    fontSize = 14.sp,
+                                    fontFamily = FontFamily.Default,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .noRippleClickable { callbacks.onRemoveMagicLinkSender(sender) }
+                                    .testTag("settings_remove_sender_$sender")
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Remove $sender"
+                                    }
+                                    .padding(horizontal = 8.dp),
+                            ) {
+                                BasicText(
+                                    text = "Remove",
+                                    style = TextStyle(
+                                        color = VaultColors.Danger,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFamily = FontFamily.Default,
+                                    ),
+                                )
+                            }
+                        }
+                        VaultDivider()
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    VaultTextField(
+                        value = newSenderInput,
+                        onValueChange = { newSenderInput = it },
+                        label = "",
+                        placeholder = "sender@domain.test",
+                        tag = "settings_sender_input",
+                        modifier = Modifier.weight(1f),
+                    )
+                    VaultActionButton(
+                        label = "Add",
+                        style = ButtonStyle.Accent,
+                        enabled = newSenderInput.isNotBlank(),
+                        onClick = {
+                            val trimmed = newSenderInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                callbacks.onAddMagicLinkSender(trimmed)
+                                newSenderInput = ""
+                            }
+                        },
+                        tag = "settings_add_sender_button",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+                VaultDivider()
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SettingsSectionHeader("Gmail IMAP app password")
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    VaultTextField(
+                        value = imapPasswordInput,
+                        onValueChange = { imapPasswordInput = it },
+                        label = "",
+                        placeholder = "App password",
+                        monospace = true,
+                        masked = true,
+                        tag = "settings_imap_password_input",
+                        modifier = Modifier.weight(1f),
+                    )
+                    VaultActionButton(
+                        label = "Save",
+                        style = ButtonStyle.Secondary,
+                        onClick = { callbacks.onSaveGmailImapPassword(imapPasswordInput) },
+                        tag = "settings_imap_password_save",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+                VaultDivider()
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SettingsSectionHeader("Permissions")
+                state.permissions.forEach { row ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .noRippleClickable { callbacks.onPermissionClick(row.id) }
+                            .testTag("settings_permission_${row.id}")
+                            .semantics { role = Role.Button }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        BasicText(
+                            text = row.label,
+                            style = TextStyle(
+                                color = VaultColors.Text,
+                                fontSize = 14.sp,
+                                fontFamily = FontFamily.Default,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        BasicText(
+                            text = row.status,
+                            style = TextStyle(
+                                color = VaultColors.TextSecondary,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Default,
+                            ),
+                        )
+                    }
+                    VaultDivider()
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SettingsSectionHeader("Lock timeout")
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    state.lockTimeoutOptions.forEach { option ->
+                        val selected = option == state.lockTimeout
+                        val chipShape = RoundedCornerShape(10.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
+                                .background(
+                                    color = if (selected) VaultColors.Accent else VaultColors.Panel,
+                                    shape = chipShape,
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) VaultColors.Accent else VaultColors.Divider,
+                                    shape = chipShape,
+                                )
+                                .noRippleClickable { callbacks.onSelectLockTimeout(option) }
+                                .testTag("settings_timeout_$option")
+                                .semantics { role = Role.Button }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            BasicText(
+                                text = option,
+                                style = TextStyle(
+                                    color = if (selected) VaultColors.TextOnAccent else VaultColors.Text,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontFamily = FontFamily.Default,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    BasicText(
+        text = title,
+        style = TextStyle(
+            color = VaultColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Default,
+        ),
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
