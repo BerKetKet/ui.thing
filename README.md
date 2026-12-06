@@ -31,6 +31,7 @@ It is not a product. Supporting other users is a non-goal.
 ## Docs
 
 - `docs/HANDOFF.md`: start here when picking the project up in a new session.
+- `AGENTS.md` and `docs/CREW.md`: how several agent sessions work here at once (identities, commit signing, notes, claims, branches). `docs/QNA.md`: questions for the owner and the architect.
 - `docs/EXECUTION-PLAN.md`: the detailed, phased implementation plan (unlock, Koofr sync, editing, TOTP, biometrics) with acceptance checks. Hand this to the session that implements it.
 - `docs/PROGRESS.md`: per-phase reports written by the implementer, read by the reviewer.
 - `docs/PLAN.md`: roadmap and every decision with its reasoning.

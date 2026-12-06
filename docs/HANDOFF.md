@@ -48,6 +48,10 @@ The first plan was to graft the new UI into the KeePassDX fork. Steps 1 and 2 of
   - Checked statically: every `libs.*` alias used by the four build files resolves, and the app code uses no `BuildConfig` or test libraries. Not checked: an actual build (no Android SDK where this was assembled).
 - Verify on the machine: `./gradlew installDebug` on the `engine` branch; the app must look and behave exactly as before and the first build compiles the native code (slow once). If it works, merge `engine` into `de-google`. If the build fails, the likely suspects are the NDK / CMake setup (`ndkVersion 25.2.9519653`, already used by the KeePassDX build on the same machine) or an AGP/Gradle config-cache quirk; try `--no-configuration-cache` first.
 
+## Working with other agents
+
+Several agent sessions may work on this repo at once. `AGENTS.md` and `docs/CREW.md` define the protocol: each agent picks a name from a shared list, signs commits with it, keeps notes in `docs/crew/<Name>.md`, claims tasks, works on `crew/<Name>/...` branches and asks questions in `docs/QNA.md`.
+
 ## The detailed plan
 
 `docs/EXECUTION-PLAN.md` (written 2026-12-07) turns steps 3 to 7 below into phases with exact engine calls, decisions D1 to D12, acceptance checklists and stop conditions. The implementing session reports each phase in `docs/PROGRESS.md`; the reviewing session checks the reports against the plan. Follow it in order.
