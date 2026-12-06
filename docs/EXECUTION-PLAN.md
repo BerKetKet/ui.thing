@@ -16,7 +16,7 @@ Written 2026-12-07. Every engine call named below was read in the KeePassDX 4.5.
 
 ### Hard constraints (reviewer will grep for these)
 1. **No secret in logs, ever.** No `Log.*`, `println`, `Toast` or exception message may contain a password, TOTP secret, entry field, key, Koofr app password or file contents. Log only event names and counts (`"sync: upload ok"`). Prefer no logging at all inside `vault.ui`.
-2. **No secret in the repo.** No email, app password, mount id, vault file, keystore or `.env` committed. Test vaults live outside the repo.
+2. **No secret in the repo.** No app password, mount id, vault file, keystore or `.env` committed. The one allowed piece of personal data is the owner's Koofr login email, which exists only as a constant in `koofr/KoofrAccount.kt` (D13). Test vaults live outside the repo.
 3. **`vault.ui` stays pure UI.** It must not import `rx.beta.blocker.*`, the engine, Retrofit, or `android.content.Context`-based storage. It keeps the rules in `UI-SPEC.md` (no Material, no animation, `indication = null`, foundation only).
 4. **`allowBackup="false"` stays.** `FLAG_SECURE` stays on the activity.
 5. **Credentials in memory:** clear `CharArray` passwords after use (`fill('\u0000')`, `MasterCredential.clear()`). The UI contract uses `String` for passwords (a known limitation, documented in `ARCHITECTURE.md`); do not spread `String` copies into the engine layer beyond the mapper.
@@ -33,7 +33,7 @@ Written 2026-12-07. Every engine call named below was read in the KeePassDX 4.5.
 | # | Decision | Reason |
 |---|---|---|
 | D1 | Instantiate `com.kunzisoft.keepass.model.DatabaseInfo` (it extends `Database` and adds entry-info mapping, search), **not** the app module's `ContextualDatabase`. | `ContextualDatabase` lives in the legacy app module we did not take, and only adds a `fileUri` we do not need. |
-| D2 | The real vault is **password-only**. A KeePass database can optionally also require a *key file* (a small secret file you must have in addition to the password) or a *hardware key* (a YubiKey-style device); this vault uses neither. Assume `MasterCredential(password, null, null)`. `MasterCredential(password, null, null)`. **Verify with the owner in phase 1**; if the vault has a key file, stop and ask. | The fork's create flow used a password only, and the product has no key-file UI. |
+| D2 | **Confirmed by the owner 2026-12-07: the vault is password-only; key files are not wanted.** A KeePass database can optionally also require a *key file* or a *hardware key* (YubiKey-style); this vault uses neither and Digitalis will never support them. Use `MasterCredential(password, null, null)`. Do not build key-file UI, parsing or storage. | The owner does not use them, and they would add a second thing to carry and lose. |
 | D3 | App state that is not vault data (needs Koofr login, downloading, locked, ready) is a separate `AppGate` in `vault.ui`, **not** added to `VaultRepository`. | Keeps the repository contract and `FakeVaultRepository` unchanged, so the UI can still be developed against fake data. |
 | D4 | The UI "group" of an entry is its parent group's path below the root joined with ` / ` (root-level entries show the root group's title). The Recycle Bin and Templates groups are never listed. | Flat list with one chip row needs one string per entry; paths avoid ambiguous duplicate group names. |
 | D5 | Merge needs the vault unlocked (the merge reuses the in-memory key). While locked, sync only does the cases that need no key (see the planner table). A needed merge is remembered and runs right after unlock. | `Database.mergeData(..., masterCredential = null, ...)` copies the key from the open database; there is no other safe source for it. |
@@ -44,6 +44,7 @@ Written 2026-12-07. Every engine call named below was read in the KeePassDX 4.5.
 | D10 | A conflict copy (`master.keepass.conflict-<ms>.kdbx`) is uploaded only if a merge itself fails, once per local hash. A merge needing the key is never a conflict, it is deferred (D5). | In the fork, conflict copies were also a stand-in for a merge we could not run yet. |
 | D11 | Aegis import: plain (unencrypted) JSON export only. Encrypted Aegis exports (scrypt) are out of scope; tell the owner to export plain, import, then delete the file. | Avoids a crypto dependency. |
 | D12 | Local vault file: `filesDir/master.keepass.kdbx`. Base-hash state: `SharedPreferences("sync_state")` key `hash`. Binary cache dir: `cacheDir/bin`. | Same layout as the working fork. |
+| D13 | **The Koofr account is hardcoded and cannot be changed.** `object KoofrAccount { const val EMAIL = "berketket@protonmail.com" }` in `rx.beta.blocker/koofr/KoofrAccount.kt`, the only place the email appears. The first-launch login panel shows **only an app-password field** (not even the email). The credential store keeps only the app password and the mount id. No account switching anywhere. | Owner's decision (2026-12-07): single user, one account, minimum typing. The repo is public, so the email is visible in source; the owner accepted that. |
 
 ## 2. Package layout to create
 
@@ -127,11 +128,10 @@ Goal: open a real `.kdbx` with a password and see its real entries in the UI. No
 - [ ] Rotating the screen or backgrounding does not crash and does not lose the unlocked state within the same process (activity config changes: add `android:configChanges="orientation|screenSize|keyboardHidden"` to the activity to avoid reloading, or hold the engine in the application scope; document which).
 - [ ] `grep -rn "Log\\." app/src/main/java/rx app/src/main/java/vault` shows no logging of data (ideally no matches).
 - [ ] `vault.ui` has no import of `rx.beta.blocker` (`grep -rn "rx.beta.blocker" app/src/main/java/vault` empty).
-- [ ] Owner confirms in person: the real vault's credential type (D2).
 
 ### Stop conditions
 - Native crash on load (Argon2/AES): capture `adb logcat -b crash` and stop; do not work around.
-- Vault needs a key file: stop and ask.
+- The test vault will not open with its correct password (it may secretly use a key file, which Digitalis does not support): stop, report, and ask the owner for a password-only test vault.
 
 ## 4. Phase 2: Koofr login, restore, sync
 
@@ -143,7 +143,7 @@ Goal: log in to Koofr once, restore the vault from `/keepass/master.keepass.kdbx
 
 ### Tasks
 1. **Dependencies and manifest.** Add `com.squareup.retrofit2:retrofit:3.0.0` and `converter-gson:3.0.0` to `gradle/libs.versions.toml` (aliases `retrofit`, `retrofit-converter-gson`) and `app/build.gradle.kts`. Add `<uses-permission android:name="android.permission.INTERNET" />`. Nothing else.
-2. **Port the Koofr files** as above. `KoofrCredentialStore` already uses an AES-GCM Keystore key; keep it. Store the mount id from `koofrLogin` (do not hardcode it). `DefaultDatabase.PATH = "/keepass/master.keepass.kdbx"` is a constant, not a secret.
+2. **Port the Koofr files** as above. `KoofrCredentialStore` already uses an AES-GCM Keystore key; keep it. Per D13 the email comes from `KoofrAccount.EMAIL`: change `koofrLogin` to take only the app password, and make `KoofrCredentialStore` keep only the app password and the mount id. Store the mount id returned by `koofrLogin` (do not hardcode it). `DefaultDatabase.PATH = "/keepass/master.keepass.kdbx"` is a constant, not a secret.
 3. **`sync/SyncPlanner.kt`: pure and unit-tested.** Input: `mine` (md5 of the local file, or null if absent), `base` (last synced hash, or null), `remote` (hash on Koofr, or null if missing), `unlocked: Boolean`. Output, one of:
 
    | Condition (first match wins) | Action |
@@ -189,8 +189,8 @@ Goal: log in to Koofr once, restore the vault from `/keepass/master.keepass.kdbx
      ```
      writing to `filesDir/master.tmp` and then `renameTo` the real file, so a crash never leaves a half-written vault.
    - **Triggers:** after login; on app start (before unlock: restore only, planner handles it); after unlock; 1.5 s (debounced) after every successful local save; on return to foreground (`onStart`). No periodic polling and no background service (decision from `PLAN.md`: sync when opened).
-5. **`vault.ui/KoofrLoginPanel.kt`** and gate states `NeedsLogin(error)`, `Working(message)`. Fields: email, app password (masked), Connect button in the thumb zone, error line. No "skip" and no "don't ask" (single-user). The first-run flow: `NeedsLogin` then `Working("Restoring vault...")` then `Locked`. If `remote` is missing on first run, show `Error("No vault on Koofr at /keepass/master.keepass.kdbx")` and offer nothing else (D7).
-6. **Settings wiring (partial).** `SettingsUiState.koofrStatus` shows the `SyncState` text; the Koofr action triggers a sync now. Add a "Log out of Koofr" row (danger red) to `SettingsScreen` with a new callback `onKoofrLogout` on `SettingsCallbacks`: it clears `KoofrCredentialStore`, the base hash, and returns the gate to `NeedsLogin`; it must **not** delete the local vault file. Magic-link senders, Gmail password and permission rows stay placeholders this plan.
+5. **`vault.ui/KoofrLoginPanel.kt`** and gate states `NeedsLogin(error)`, `Working(message)`. Fields: **only the app password** (masked); the email is hardcoded (D13) and not shown. Connect button in the thumb zone, error line. The panel callback is `onConnect(password: CharArray)`; `vault.ui` never sees the email. No "skip", no "don't ask", no account switching. The first-run flow: `NeedsLogin` then `Working("Restoring vault...")` then `Locked`. If `remote` is missing on first run, show `Error("No vault on Koofr at /keepass/master.keepass.kdbx")` and offer nothing else (D7).
+6. **Settings wiring (partial).** `SettingsUiState.koofrStatus` shows the `SyncState` text; the Koofr action triggers a sync now. Add a "Change Koofr app password" row (danger red) to `SettingsScreen` with a new callback `onKoofrResetPassword` on `SettingsCallbacks`: it clears the stored app password and the base hash, and returns the gate to `NeedsLogin` (password-only panel, same account, D13); it must **not** delete the local vault file. Magic-link senders, Gmail password and permission rows stay placeholders this plan.
 7. **`syncState`** on the repository becomes the coordinator's real state.
 
 ### Acceptance
@@ -200,7 +200,7 @@ Goal: log in to Koofr once, restore the vault from `/keepass/master.keepass.kdbx
 - [ ] Concurrent edits on both sides (phone edit in phase 3 plus a desktop edit within a few seconds): both survive. This is the race that lost data in the fork; test it explicitly, five times.
 - [ ] Airplane mode: the app still opens and works, status says "Offline", and the next foreground with network syncs.
 - [ ] Wrong app password gives "Wrong Koofr password" and `NeedsLogin`, with no crash and no repeated retries (Koofr 429s after too many).
-- [ ] Log out clears credentials, keeps the local vault file, and login again does not re-upload anything incorrectly (planner: `mine == remote` or normal flow).
+- [ ] "Change Koofr app password" clears the stored password, keeps the local vault file, and entering a new password does not re-upload anything incorrectly (planner: `mine == remote` or normal flow). The login panel has no email field and the account cannot be changed anywhere in the UI.
 - [ ] Nothing in `adb logcat` contains the app password, vault entries or hashes of secrets (hashes of the vault file are fine).
 - [ ] Reviewer re-derives the planner table from the code and compares it with section 4.3.
 
@@ -290,7 +290,7 @@ Run on the merged result. Each item is a command or an observation; paste result
 grep -rn "Log\\.\\|println" app/src/main/java | grep -v "^app/src/main/java/vault/ui/FakeVault" || echo "no logging"
 grep -rnE "animate|Animated|Crossfade|Transition|rememberInfiniteTransition|material" app/src/main/java/vault || echo "ui rules ok"
 grep -rn "rx.beta.blocker" app/src/main/java/vault || echo "vault.ui is independent"
-grep -rnE "@protonmail|@gmail|3e946ce1|app\\.koofr" --include='*.kt' --include='*.kts' --include='*.xml' . || echo "no hardcoded personal data"
+grep -rnE "@protonmail|@gmail|3e946ce1|app\\.koofr" --include='*.kt' --include='*.kts' --include='*.xml' . | grep -v "koofr/KoofrAccount.kt" || echo "no hardcoded personal data outside KoofrAccount.kt"
 grep -n "allowBackup" app/src/main/AndroidManifest.xml
 git status --short | grep -E "\\.kdbx|\\.jks|\\.env" || echo "no secrets staged"
 ```

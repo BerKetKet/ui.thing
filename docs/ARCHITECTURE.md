@@ -36,8 +36,8 @@ Planned automation sits beside the repository and feeds `VaultRepository.incomin
 | `KoofrRestProvider.kt` | Retrofit API (list, download, upload, create, newFolder); maps 401 / 409 / 429 to exceptions; `remoteVersion` returns null on 404; `create()` ensures the folder first | take almost unchanged |
 | `SyncProvider.kt` | interface plus exception types, WebDAV and FileProvider stubs | keep interface and exceptions, drop stubs |
 | `KoofrCredentialStore.kt` | Keystore AES-GCM credential storage | take unchanged |
-| `KoofrLogin.kt` | `koofrLogin(email, appPassword)` returns credentials with the primary mount | take unchanged |
-| `KoofrLoginActivity.kt` | programmatic login screen | rewrite as a Compose panel; drop "skip" and "don't ask" |
+| `KoofrLogin.kt` | `koofrLogin(email, appPassword)` returns credentials with the primary mount | take; the email is the hardcoded `KoofrAccount.EMAIL` (D13 in `EXECUTION-PLAN.md`) |
+| `KoofrLoginActivity.kt` | programmatic login screen | rewrite as a Compose panel with only an app-password field; drop "skip", "don't ask" and the email field |
 | `DefaultDatabase.kt` | `PATH = "/keepass/master.keepass.kdbx"` | take |
 | `KoofrBootstrap.kt` | find-or-create flow, KDBX magic-byte check | adapt to the new UI |
 | `KoofrSync.kt` | file watcher, three-way MD5 compare, upload / pull / merge, conflict copies, merge lock | rewrite as a plain loop against the engine; keep the comparison logic and conflict copy naming |
