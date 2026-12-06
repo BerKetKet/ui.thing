@@ -1,0 +1,179 @@
+package rx.beta.blocker.importer
+
+import java.util.Locale
+
+/** Group that imported entries without a match are created in (D11 / Phase 4 task 4). */
+const val AEGIS_IMPORT_GROUP = "2FA"
+
+enum class AegisAlgorithm { SHA1, SHA256, SHA512 }
+
+/**
+ * One TOTP account from an Aegis export, validated but not yet turned into an engine `OtpModel`
+ * (that needs `:database`, so the mapping lives with the engine code in Phase 4).
+ * [secret] is normalized base32: uppercase, no spaces, no padding.
+ */
+data class AegisAccount(
+    val issuer: String,
+    val name: String,
+    val secret: String,
+    val algorithm: AegisAlgorithm,
+    val digits: Int,
+    val period: Int,
+) {
+    /** Never prints the secret, so an accidental log or exception message cannot leak it. */
+    override fun toString() = "AegisAccount(issuer=$issuer, name=$name, secret=<redacted>)"
+}
+
+enum class AegisRejection { NOT_JSON, ENCRYPTED, UNSUPPORTED_FORMAT }
+
+sealed interface AegisParseResult {
+    /**
+     * @param ignored TOTP-unrelated entries that were skipped on purpose (hotp, steam, ...)
+     * @param failed  `totp` entries that could not be used (bad secret, digits, algorithm, no label)
+     */
+    data class Ok(val accounts: List<AegisAccount>, val ignored: Int, val failed: Int) : AegisParseResult
+    data class Rejected(val reason: AegisRejection) : AegisParseResult
+}
+
+/** Parser for the PLAIN Aegis JSON export only (D11). Encrypted exports are rejected. */
+object AegisImport {
+
+    fun parse(json: String): AegisParseResult {
+        val root = try { MiniJson.parse(json) } catch (e: JsonParseException) {
+            return AegisParseResult.Rejected(AegisRejection.NOT_JSON)
+        }
+        val top = root as? Map<*, *> ?: return AegisParseResult.Rejected(AegisRejection.UNSUPPORTED_FORMAT)
+
+        // Encrypted exports have header.slots set and `db` as a base64 string.
+        val header = top["header"] as? Map<*, *>
+        if (header != null && header["slots"] != null) return AegisParseResult.Rejected(AegisRejection.ENCRYPTED)
+        val db = top["db"]
+        if (db is String) return AegisParseResult.Rejected(AegisRejection.ENCRYPTED)
+
+        val entries = (db as? Map<*, *>)?.get("entries") as? List<*>
+            ?: return AegisParseResult.Rejected(AegisRejection.UNSUPPORTED_FORMAT)
+
+        val accounts = ArrayList<AegisAccount>()
+        var ignored = 0
+        var failed = 0
+        for (raw in entries) {
+            val e = raw as? Map<*, *>
+            if (e == null) { failed++; continue }
+            val type = (e["type"] as? String)?.lowercase(Locale.ROOT)
+            if (type != "totp") { ignored++; continue }
+            val account = toAccount(e)
+            if (account == null) failed++ else accounts.add(account)
+        }
+        return AegisParseResult.Ok(accounts, ignored, failed)
+    }
+
+    private fun toAccount(e: Map<*, *>): AegisAccount? {
+        val issuer = (e["issuer"] as? String)?.trim().orEmpty()
+        val name = (e["name"] as? String)?.trim().orEmpty()
+        if (issuer.isEmpty() && name.isEmpty()) return null
+        val info = e["info"] as? Map<*, *> ?: return null
+
+        val secret = normalizeBase32(info["secret"] as? String ?: return null) ?: return null
+        // Required, never guessed: a wrong default would silently produce wrong codes.
+        val algorithm = when ((info["algo"] as? String)?.uppercase(Locale.ROOT)) {
+            "SHA1" -> AegisAlgorithm.SHA1
+            "SHA256" -> AegisAlgorithm.SHA256
+            "SHA512" -> AegisAlgorithm.SHA512
+            else -> return null
+        }
+        val digits = (info["digits"] as? Long)?.takeIf { it in 6..8 }?.toInt() ?: return null
+        val period = (info["period"] as? Long)?.takeIf { it in 1..3600 }?.toInt() ?: return null
+        return AegisAccount(issuer, name, secret, algorithm, digits, period)
+    }
+
+    /** Uppercase, strip spaces and '=' padding; null if empty or not valid RFC 4648 base32. */
+    internal fun normalizeBase32(raw: String): String? {
+        val s = raw.filter { it != ' ' && it != '=' }.uppercase(Locale.ROOT)
+        if (s.isEmpty()) return null
+        if (!s.all { it in 'A'..'Z' || it in '2'..'7' }) return null
+        return s
+    }
+}
+
+/** An entry already in the vault, as the matcher needs to see it. Recycle Bin/Templates excluded by the caller. */
+data class ExistingEntry(val id: String, val title: String, val hasOtp: Boolean)
+
+sealed interface AegisImportAction {
+    val account: AegisAccount
+
+    /** Existing entry without OTP: attach this account's OTP to it. */
+    data class AddOtp(val entryId: String, override val account: AegisAccount) : AegisImportAction
+
+    /** No match: create a new entry (empty password) in [group]. */
+    data class CreateEntry(val title: String, val group: String, override val account: AegisAccount) : AegisImportAction
+
+    /** Matched an entry that already has OTP: leave it alone. */
+    data class SkippedHasOtp(override val account: AegisAccount) : AegisImportAction
+
+    /** Several entries without OTP match: do nothing rather than guess which one. */
+    data class Ambiguous(override val account: AegisAccount) : AegisImportAction
+}
+
+data class AegisImportPlan(val actions: List<AegisImportAction>) {
+    val matched get() = actions.count { it is AegisImportAction.AddOtp }
+    val created get() = actions.count { it is AegisImportAction.CreateEntry }
+    val skipped get() = actions.count { it is AegisImportAction.SkippedHasOtp }
+    val ambiguous get() = actions.count { it is AegisImportAction.Ambiguous }
+}
+
+object AegisImportPlanner {
+
+    /** Title for a newly created entry: `issuer (name)`, or whichever of the two is present. */
+    fun newEntryTitle(a: AegisAccount): String = when {
+        a.issuer.isNotEmpty() && a.name.isNotEmpty() -> "${a.issuer} (${a.name})"
+        a.issuer.isNotEmpty() -> a.issuer
+        else -> a.name
+    }
+
+    /**
+     * Conservative matching (Phase 4 task 4): an existing entry matches only if its title equals,
+     * case-insensitively, `issuer`, `issuer (name)` or `issuer: name` (just `name` when there is
+     * no issuer). Matched entries get the OTP only if they have none; everything else becomes a
+     * new entry in [AEGIS_IMPORT_GROUP].
+     *
+     * Entries created or updated earlier in the same run count as existing for later accounts, so
+     * duplicates inside one file do not create duplicates, and importing the same file twice
+     * creates nothing the second time.
+     */
+    fun plan(accounts: List<AegisAccount>, existing: List<ExistingEntry>): AegisImportPlan {
+        val pool = existing.toMutableList()
+        val actions = ArrayList<AegisImportAction>()
+        var fresh = 0
+        for (a in accounts) {
+            val candidates = candidateTitles(a)
+            val hits = pool.withIndex().filter { norm(it.value.title) in candidates }
+            when {
+                hits.isEmpty() -> {
+                    val title = newEntryTitle(a)
+                    actions.add(AegisImportAction.CreateEntry(title, AEGIS_IMPORT_GROUP, a))
+                    pool.add(ExistingEntry("new:${fresh++}", title, hasOtp = true))
+                }
+                hits.any { it.value.hasOtp } -> actions.add(AegisImportAction.SkippedHasOtp(a))
+                hits.size == 1 -> {
+                    val (index, entry) = hits[0]
+                    actions.add(AegisImportAction.AddOtp(entry.id, a))
+                    pool[index] = entry.copy(hasOtp = true)
+                }
+                else -> actions.add(AegisImportAction.Ambiguous(a))
+            }
+        }
+        return AegisImportPlan(actions)
+    }
+
+    private fun norm(s: String) = s.trim().lowercase(Locale.ROOT)
+
+    private fun candidateTitles(a: AegisAccount): Set<String> {
+        if (a.issuer.isEmpty()) return setOf(norm(a.name))
+        val set = linkedSetOf(norm(a.issuer))
+        if (a.name.isNotEmpty()) {
+            set.add(norm("${a.issuer} (${a.name})"))
+            set.add(norm("${a.issuer}: ${a.name}"))
+        }
+        return set
+    }
+}
