@@ -1,18 +1,10 @@
 pluginManagement {
   repositories {
-    google {
-      content {
-        includeGroupByRegex("com\\.android.*")
-        includeGroupByRegex("com\\.google.*")
-        includeGroupByRegex("androidx.*")
-      }
-    }
+    google()
     mavenCentral()
     gradlePluginPortal()
   }
 }
-
-plugins { id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0" }
 
 dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
@@ -25,3 +17,6 @@ dependencyResolutionManagement {
 rootProject.name = "Digitalis"
 
 include(":app")
+// Vendored from KeePassDX 4.5.9 (GPL-3.0), see NOTICE.md
+include(":database")
+include(":crypto")

@@ -39,26 +39,14 @@ The first plan was to graft the new UI into the KeePassDX fork. Steps 1 and 2 of
 ## Current state
 
 - The UI runs on `FakeVaultRepository` on the test phone and was approved ("everything works").
-- Rename done and pushed (commit `3fd6862`), tested.
-- Nothing from the engine is in this repo yet.
-
-## Next step: step 2, bring in the engine (DECISION FIRST)
-
-Copy the `database` and `crypto` modules from the KeePassDX fork (they are unchanged by our work; only `app` was modified there), add `include(":database")` and `include(":crypto")` to `settings.gradle.kts`, add a GPL-3 `LICENSE` and a `NOTICE` naming the upstream project and version (4.5.9), and build to prove the native code compiles. The engine needs NDK `25.2.9519653` and CMake (already installed, since KeePassDX builds), plus joda-time, commons-io and bouncycastle-pkix.
-
-**Open decision: toolchain mismatch.**
-
-| | This repo | Engine modules / KeePassDX |
-|---|---|---|
-| AGP | 9.1.1 | 8.13.2 |
-| Kotlin | 2.4.21 | 2.0.0 |
-| Gradle | 9.3.1 | 8.14.2 |
-| Plugin style | AGP built-in Kotlin | `kotlin-android` plugin plus `kotlinOptions {}` |
-
-- **Option A, move this repo to the engine's toolchain** (AGP 8.13.2, Kotlin 2.0.0, Gradle 8.14.2, Compose BOM 2024.09.03, activity-compose 1.9.3). Recommended. This exact combination is already proven: in the fork, `vault.ui` compiled and ran under Kotlin 2.0.0 with BOM 2024.09.03, and the engine compiles there. The cost is that AI Studio's newer scaffolding versions are downgraded.
-- **Option B, port the modules to AGP 9 and Kotlin 2.4.** Possible but unproven: AGP 9 rejects applying `kotlin-android` in the same module without opting out, `kotlinOptions` is gone, and Kotlin 2.1+ turned some old deprecations (for example `toLowerCase()`) into errors, so 27k lines may need edits.
-
-Walk the user through this choice before touching anything. Also note the `gradle/libs.versions.toml` here carries many unused AI Studio entries (Room, Coil, Retrofit, CameraX, Navigation, accompanist, Moshi); prune them while moving the toolchain.
+- Rename done and pushed on `de-google` (commit `3fd6862`), tested.
+- **Step 2 is assembled on branch `engine`, not yet built on the user's machine.** The toolchain decision was made (option A, 2026-12-06): this repo now uses the engine's toolchain. What the branch contains:
+  - `database/` and `crypto/` copied unchanged from KeePassDX 4.5.9, plus `LICENSE` (GPL-3.0) and `NOTICE.md`.
+  - AGP 8.13.2, Kotlin 2.0.0, Gradle 8.14.2 (wrapper files copied from KeePassDX), Compose BOM 2024.09.03, activity-compose 1.9.3. `gradle/libs.versions.toml` was rewritten to the minimum, using the same alias names the engine modules expect; the unused AI Studio entries are gone.
+  - `app/build.gradle.kts` rewritten for AGP 8 (`compileSdk = 36`, `kotlinOptions`, Java 17, BouncyCastle `pickFirsts`) and depends on `project(":database")` so the native code is built and linked into the APK.
+  - `settings.gradle.kts` includes `:database` and `:crypto` and drops the foojay toolchain plugin; `gradle.properties` sets `android.useAndroidX=true`.
+  - Checked statically: every `libs.*` alias used by the four build files resolves, and the app code uses no `BuildConfig` or test libraries. Not checked: an actual build (no Android SDK where this was assembled).
+- Verify on the machine: `./gradlew installDebug` on the `engine` branch; the app must look and behave exactly as before and the first build compiles the native code (slow once). If it works, merge `engine` into `de-google`. If the build fails, the likely suspects are the NDK / CMake setup (`ndkVersion 25.2.9519653`, already used by the KeePassDX build on the same machine) or an AGP/Gradle config-cache quirk; try `--no-configuration-cache` first.
 
 ## Steps after that (one at a time, with the person)
 

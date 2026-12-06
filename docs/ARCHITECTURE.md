@@ -26,7 +26,7 @@ Planned automation sits beside the repository and feeds `VaultRepository.incomin
 
 - `:database` (about 27k lines): packages `element` (Database, Entry, Group, CompositeKey, MasterCredential, templates, binaries), `file` (KDB and KDBX headers, XML, input and output), `merge` (`DatabaseKDBXMerger`), `crypto` (engines, KDF), `search`, `exception`, plus `model` (`EntryInfo`, `OtpModel`, `DatabaseInfo`). Dependencies: joda-time, commons-io, `api(project(":crypto"))`. The only Android reference is `android.util.Log` in `Database.kt`.
 - `:crypto` (about 2k lines): JNI AES and Argon2 built with CMake (`src/main/jni/CMakeLists.txt`), NDK `25.2.9519653`, 16 KB page-size linker flag, depends on bouncycastle-pkix.
-- Both modules are `minSdk 19`, Java/Kotlin target 17, and use `kotlin-android` plus `kotlinOptions {}` (see the toolchain decision in `HANDOFF.md`).
+- Both modules are `minSdk 19`, Java/Kotlin target 17, and use `kotlin-android` plus `kotlinOptions {}`, which is why this repo uses the engine's toolchain (see `PLAN.md`).
 - The legacy `:app` module (56k lines, 88 layouts) is what we do not take. Parts worth porting later: `database/action/LoadDatabaseRunnable.kt`, `SaveDatabaseRunnable.kt`, `MergeDatabaseRunnable.kt`, `database/ContextualDatabase.kt` (how files and streams are fed to `Database`), `biometric/` (`DeviceUnlockManager`, Keystore wrapping), `credentialprovider/` and `passkey/` (passkeys), `autofill/`.
 
 ## Reference code to port: Koofr sync (KeePassDX fork, branch `koofr-sync`, `app/src/main/java/com/kunzisoft/keepass/sync/`)
@@ -56,6 +56,6 @@ Other fork changes worth knowing: the fingerprint "IV has already been used" bug
 
 ## Toolchain facts
 
-- This repo: AGP 9.1.1, Kotlin 2.4.21, Gradle 9.3.1, Compose BOM 2024.09.00, activity-compose 1.10.1, compileSdk 36, minSdk 23.
+- This repo (branch `engine`, same as the engine and KeePassDX): AGP 8.13.2, Kotlin 2.0.0, Gradle 8.14.2, Compose BOM 2024.09.03, activity-compose 1.9.3, compileSdk 36, minSdk 23 (engine modules minSdk 19), Java 17. AI Studio had generated AGP 9.1.1 / Kotlin 2.4.21 / Gradle 9.3.1 scaffolding, which was replaced.
 - The fork proved `vault.ui` compiles under Kotlin 2.0.0 with Compose BOM 2024.09.03 and activity-compose 1.9.3. Do not bump Compose without bumping Kotlin; Compose releases are tied to a Kotlin generation.
 - `androidx.activity` 1.8 and later made `Intent` non-null in `onNewIntent` and `ActivityResultLauncher`. This only matters if old KeePassDX `:app` code is ever ported.

@@ -5,7 +5,7 @@ A personal password manager for one person and one phone (a rooted Pixel 7 Pro).
 It is the successor to a KeePassDX fork (`BerKetKet/KeePassDX`, branch `koofr-sync`). That fork proved the Koofr sync; Digitalis keeps KeePassDX's engine and replaces everything around it.
 
 - **UI:** Jetpack Compose, foundation only, near-black with an amber accent, no animation. One flat list, floating panels, everything within about two taps. Package `vault.ui`.
-- **Engine (planned, not copied in yet):** KeePassDX's `:database` (KDBX read/write, merge, TOTP) and `:crypto` (native AES and Argon2) modules, vendored unchanged. Both are GPL-3, so this repo is GPL-3.
+- **Engine (vendored, on branch `engine`):** KeePassDX's `:database` (KDBX read/write, merge, TOTP) and `:crypto` (native AES and Argon2) modules, copied unchanged. Both are GPL-3, so this repo is GPL-3 (`LICENSE`, `NOTICE.md`).
 - **Sync (planned):** Koofr REST, one default database at `/keepass/master.keepass.kdbx`. Download, merge with KeePassDX's merger, upload with a server-side hash check.
 - **Automation (planned):** built-in TOTP and Aegis import, SMS / Gmail / notification code capture, magic-link chips, root-assisted accessibility autofill. The aim is to remove login chains where one login needs a code from another.
 
@@ -17,7 +17,7 @@ It is not a product. Supporting other users is a non-goal.
 |---|---|
 | UI (home, entry panel, edit panel, incoming chips, settings) | done, runs on device against fake data |
 | Rename to Digitalis, `rx.beta.blocker`, template junk removed, backup off | done |
-| Engine modules copied in | next (see `docs/HANDOFF.md`, a toolchain decision comes first) |
+| Toolchain moved to the engine's (AGP 8.13.2, Kotlin 2.0.0, Gradle 8.14.2) and `:database` / `:crypto` vendored | on branch `engine`, awaiting a device build check |
 | Real `VaultRepository`, unlock screen | not started |
 | Koofr sync port | not started (reference code lives in the KeePassDX fork) |
 | TOTP, biometrics, automation, passkeys | not started |
@@ -25,7 +25,8 @@ It is not a product. Supporting other users is a non-goal.
 ## Branches
 
 - `main`: AI Studio's original output, kept pristine so AI Studio can be given more UI work. Do not commit here.
-- `de-google`: the working branch (all of the above).
+- `de-google`: the stable working branch.
+- `engine`: step 2 (toolchain change plus vendored engine). Merge into `de-google` once it builds and the app still runs.
 
 ## Docs
 
@@ -47,4 +48,4 @@ Nothing secret is committed, and nothing secret should be. The Koofr app passwor
 
 ## License
 
-GPL-3.0 (required once KeePassDX code is included; a `LICENSE` file is added with the engine).
+GPL-3.0, because KeePassDX code is included. See `LICENSE` and `NOTICE.md`.

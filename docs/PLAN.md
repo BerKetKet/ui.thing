@@ -13,6 +13,7 @@ Single-user project (see `README.md`). Each decision lists what was chosen and w
 ### Direction
 - **Digitalis is a clean Compose project that vendors KeePassDX's engine**, not a patched KeePassDX (decided 2026-12-06). Why: `:database` and `:crypto` are self-contained (only one file touches Android, and only `android.util.Log`); the legacy `:app` module is mostly the UI being replaced. Benefits: no AppCompat, Material or XML layouts; our own manifest; simpler sync (see below). Costs until rebuilt: passkeys, KeePassDX's autofill service, biometric unlock, entry history, templates, KDB v1.
 - **Name and id:** Digitalis, `rx.beta.blocker` (chosen by the user).
+- **Toolchain: Digitalis adopts the engine's** (AGP 8.13.2, Kotlin 2.0.0, Gradle 8.14.2, Compose BOM 2024.09.03, activity-compose 1.9.3), decided 2026-12-06. Why: that exact combination is proven (the UI compiled and ran under it in the KeePassDX fork, and the engine compiles under it), whereas porting 29k lines of engine code to AGP 9 and Kotlin 2.4 is unproven and offers nothing we need. AGP 9 would reject the engine's `kotlin-android` plugin style and Kotlin 2.1+ turned some old deprecations into errors.
 - **Hardcoded for the owner.** Friends and multi-account support were dropped. Hardcode non-secret values (database path, Koofr mount); never hardcode the app password.
 - **Target hardware:** Pixel 7 Pro, rooted, Android 16 max. minSdk 23, targetSdk 36, edge-to-edge.
 - **2FA secrets live in the same vault as passwords.** Accepted: the hassle of signing in everywhere costs more than the added risk.
@@ -49,7 +50,7 @@ Single-user project (see `README.md`). Each decision lists what was chosen and w
 
 1. [x] UI app, inspected, de-Googled, runs on device
 2. [x] Rename to Digitalis, `rx.beta.blocker`
-3. [ ] Toolchain decision, then vendor `:database` and `:crypto` plus LICENSE and NOTICE (next)
+3. [~] Toolchain moved to the engine's and `:database` / `:crypto` vendored with LICENSE and NOTICE (assembled on branch `engine`, awaiting a build check on the device machine)
 4. [ ] Unlock screen and read-only real `VaultRepository`
 5. [ ] Koofr sync port (login, find-or-create default database, download-merge-upload)
 6. [ ] Save, edit, delete; real TOTP; biometrics; settings and log out
