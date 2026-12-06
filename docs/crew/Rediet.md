@@ -1,6 +1,7 @@
 # Rediet
 
 Claim: Phase 2 task 3 (sync/SyncPlanner.kt + SyncPlannerTest, the pure planner; independent task per CREW.md section 3)
+Claim: D8 password generator (engine/Passwords.kt, from Phase 1 task 5; pure function plus unit tests)
 
 ## 2026-12-07 (Addis Ababa time)
 Branch: crew/Rediet/sync-planner   Commits: see `git log crew/Rediet/sync-planner` (identity, claim, planner, note)
@@ -16,4 +17,12 @@ Did: Pushed. The identity commit is now on `de-google` (efea09d) and the work br
 Verified: `git ls-remote origin` shows `de-google` at efea09d and `crew/Rediet/sync-planner` on origin. Test status is unchanged from the earlier entry: host-compiled with Kotlin 2.0.0 against stub JUnit, 14 of 14 passing; `./gradlew testDebugUnitTest` still not run; not built on device.
 Not done / next: Same as before. Owner should run `./gradlew testDebugUnitTest` and answer Q-Rediet-1.
 Deviations from the plan: none new.
+Questions raised: none new
+
+## 2026-12-07 (Addis Ababa time), second task
+Branch: crew/Rediet/password-generator (stacked on crew/Rediet/sync-planner, so my note file chains linearly; merge sync-planner first)   Commits: see `git log crew/Rediet/password-generator`
+Did: Added `app/src/main/java/rx/beta/blocker/engine/Passwords.kt` with top-level `generatePassword(length: Int, random: SecureRandom = SecureRandom()): String` and `MIN_GENERATED_PASSWORD_LENGTH = 3`, per D8 (alphabet letters, digits, `!@#%-_.`; at least one lowercase, uppercase and digit; Fisher-Yates shuffle so the guaranteed characters are not always first; the temporary CharArray is zeroed). Added `app/src/test/java/rx/beta/blocker/engine/PasswordsTest.kt` (7 tests: length and classes at 20, alphabet only, classes hold over 3000 runs at lengths 3 and 8, short lengths raised, symbols do appear, first character varies, 200 outputs distinct).
+Verified: Compiled `sync/` and `engine/` plus the tests with Kotlin 2.0.0 on the host and ran them through the same reflection runner against stub JUnit classes: 21 tests (14 planner, 7 password), 0 failed. Not run through Gradle or real JUnit; not built on device; nothing here is wired into the app yet. The statistical tests (symbols appear, first char varies) are probabilistic; their false-failure chance is astronomically small but not zero.
+Not done / next: Phase 1 owns the wiring: `KdbxVaultRepository.generatePassword(length)` should delegate to `generatePassword(length)` from this file. No UI change was needed. The caller currently passes `DEFAULT_GENERATED_PASSWORD_LENGTH` from VaultRoot.kt. `Passwords.kt` returns a `String` because the UI contract takes `String` (known limitation in ARCHITECTURE.md).
+Deviations from the plan: D8 does not say what to do for lengths below 3; I raise them to 3 rather than throw, because the UI should never crash on a slider value. No upper cap added.
 Questions raised: none new
