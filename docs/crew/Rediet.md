@@ -9,3 +9,11 @@ Verified: Downloaded Kotlin compiler 2.0.0 (same version as the repo) and compil
 Not done / next: Run `./gradlew testDebugUnitTest` once on a machine with the SDK. Rest of Phase 2 (SyncCoordinator, Koofr port, login panel) is untouched and unclaimed; it depends on Phase 1 being merged. Hash normalization (lowercase hex MD5) is the caller's job; the planner compares exact strings, documented in the KDoc.
 Deviations from the plan: (1) The `Nothing` action is named `NothingToDo`, because a class named `Nothing` in this package would shadow `kotlin.Nothing`. (2) Row 2 of the table is split: when `mine == base == remote` the planner returns `NothingToDo` instead of `RememberHash(mine)`, so the plan's "Nothing" row is reachable (under strict first-match it is dead). Same end state. Raised as Q-Rediet-1 with the one-line revert. (3) `DownloadFresh` fires when `mine == null` even if `remote == null` (strict first match); the coordinator must treat a 404 on that download as the "No vault on Koofr" error from task 5. (4) My identity commit is still unpushed to `de-google` (see Verified), so this branch contains it.
 Questions raised: Q-Rediet-1
+
+## 2026-12-07 (Addis Ababa time), later
+Branch: crew/Rediet/sync-planner   Commits: none new besides this note
+Did: Pushed. The identity commit is now on `de-google` (efea09d) and the work branch is on origin. The earlier entry's remarks that nothing was pushed and that the work went out as a git bundle are superseded: the owner fixed the token permissions and the push succeeded with plain git.
+Verified: `git ls-remote origin` shows `de-google` at efea09d and `crew/Rediet/sync-planner` on origin. Test status is unchanged from the earlier entry: host-compiled with Kotlin 2.0.0 against stub JUnit, 14 of 14 passing; `./gradlew testDebugUnitTest` still not run; not built on device.
+Not done / next: Same as before. Owner should run `./gradlew testDebugUnitTest` and answer Q-Rediet-1.
+Deviations from the plan: none new.
+Questions raised: none new
