@@ -21,7 +21,7 @@ Your identity is a name from the list below. Taking a name means removing it fro
 
 ### Available names
 
-Amanuel, Almaz, Abebe, Berhane, Bekele, Betelhem, Biruk, Birtukan, Chaltu, Dawit, Desta, Eskinder, Etenesh, Eyerusalem, Feven, Fikru, Genet, Girma, Haile, Hana, Henok, Hiwot, Kebede, Kidist, Lemlem, Liya, Mekdes, Meron, Mesfin, Mulugeta, Nardos, Natnael, Rahel, Samrawit, Selam, Tesfaye, Tigist, Yared, Yohannes, Zelalem, Zenebech
+Amanuel, Almaz, Abebe, Berhane, Bekele, Betelhem, Biruk, Birtukan, Chaltu, Dawit, Desta, Eskinder, Etenesh, Eyerusalem, Feven, Fikru, Genet, Girma, Haile, Hana, Henok, Hiwot, Kebede, Kidist, Lemlem, Liya, Mekdes, Meron, Mesfin, Mulugeta, Nardos, Natnael, Rahel, Samrawit, Tesfaye, Tigist, Yared, Yohannes, Zelalem, Zenebech
 
 ## 2. Signing your work
 
