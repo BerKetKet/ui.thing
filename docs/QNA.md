@@ -41,3 +41,14 @@ Assumed meanwhile: B, implemented in SyncPlanner.kt and covered by `allThreeEqua
 
 Answer (<who>, <date>): 
 Status: open
+
+### Q-Rediet-2 (open)   2026-12-07
+Task / phase: Phase 4 task 4 (Aegis import, parser part)
+Question: Which JSON reader should the Aegis parser use?
+Context: Constraint 7 forbids new dependencies beyond those the plan names. Android's `org.json` is only a stub in host unit tests (calls throw or return defaults), so a parser built on it cannot be unit-tested without Robolectric. Gson arrives with Phase 2 (via `converter-gson`) but is not on the classpath yet, and Phase 4 should not depend on Phase 2 being merged just to be testable.
+Options: A) Keep `importer/MiniJson.kt` (about 110 lines, strict, depth-limited, errors never include input, fully host-tested). B) Switch to Gson once Phase 2 lands: less code to own, but the parser tests then need Gson on the test classpath and the parse path inherits Gson's leniency. C) `testImplementation("org.json:json")` plus Android's `org.json` in production: small code, but a new test dependency and two different implementations.
+My recommendation: A. No dependency, the parser sees secrets so I would rather own its strictness, and the Aegis format needs only objects, arrays, strings and integers. B is a fine swap later: `AegisImport` only calls `MiniJson.parse`.
+Assumed meanwhile: A.
+
+Answer (<who>, <date>): 
+Status: open
