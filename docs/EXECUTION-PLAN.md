@@ -149,10 +149,10 @@ Goal: log in to Koofr once, restore the vault from `/keepass/master.keepass.kdbx
    | Condition (first match wins) | Action |
    |---|---|
    | `mine == null` | `DownloadFresh` (no local file yet: restore) |
-   | `remote == mine` | `RememberHash(mine)` |
+   | `remote == mine` and `base == mine` | `Nothing` (all three equal; reviewer decision 2026-12-07, resolves Q-Rediet-1 and Q-Selam-1: the old order made `Nothing` unreachable) |
+   | `remote == mine` and `base != mine` | `RememberHash(mine)` |
    | `remote == null && base == null` | `CreateRemote` |
    | `remote == null` | `MissingRemote` (report an error; never upload over a vault that was deleted remotely) |
-   | `remote == base` and `mine == base` | `Nothing` |
    | `remote == base` and `mine != base` | `Upload(expected = base)` |
    | `remote != base`, `!unlocked`, `mine == base` | `ReplaceLocalFromRemote` |
    | `remote != base`, `!unlocked`, `mine != base` | `DeferMergeUntilUnlock` |
