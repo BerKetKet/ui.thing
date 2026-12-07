@@ -1,5 +1,6 @@
 package rx.beta.blocker.importer
 
+import java.io.InputStream
 import java.util.Locale
 
 /** Group that imported entries without a match are created in (D11 / Phase 4 task 4). */
@@ -24,7 +25,7 @@ data class AegisAccount(
     override fun toString() = "AegisAccount(issuer=$issuer, name=$name, secret=<redacted>)"
 }
 
-enum class AegisRejection { NOT_JSON, ENCRYPTED, UNSUPPORTED_FORMAT }
+enum class AegisRejection { NOT_JSON, ENCRYPTED, UNSUPPORTED_FORMAT, TOO_LARGE }
 
 sealed interface AegisParseResult {
     /**
@@ -38,8 +39,37 @@ sealed interface AegisParseResult {
 /** Parser for the PLAIN Aegis JSON export only (D11). Encrypted exports are rejected. */
 object AegisImport {
 
+    /**
+     * Largest import accepted, checked before any parsing. A real export of a few hundred
+     * accounts is tens of KB; 5 MB leaves a wide margin and still bounds memory and time.
+     */
+    const val MAX_IMPORT_BYTES = 5 * 1024 * 1024
+
+    /**
+     * Reads at most [MAX_IMPORT_BYTES] + 1 bytes from [input] (it does not close it), so an
+     * oversized file is rejected without being loaded whole. Use this from the file picker.
+     */
+    fun parseStream(input: InputStream): AegisParseResult {
+        val buffer = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        while (buffer.size() <= MAX_IMPORT_BYTES) {
+            val n = input.read(chunk, 0, minOf(chunk.size, MAX_IMPORT_BYTES + 1 - buffer.size()))
+            if (n < 0) break
+            buffer.write(chunk, 0, n)
+        }
+        return parse(buffer.toByteArray())
+    }
+
+    fun parse(bytes: ByteArray): AegisParseResult {
+        if (bytes.size > MAX_IMPORT_BYTES) return AegisParseResult.Rejected(AegisRejection.TOO_LARGE)
+        return parse(String(bytes, Charsets.UTF_8))
+    }
+
+    /** For a String the cap counts characters, which is never more than its UTF-8 byte size. */
     fun parse(json: String): AegisParseResult {
-        val root = try { MiniJson.parse(json) } catch (e: JsonParseException) {
+        if (json.length > MAX_IMPORT_BYTES) return AegisParseResult.Rejected(AegisRejection.TOO_LARGE)
+        val text = json.removePrefix("\uFEFF") // some editors add a byte order mark
+        val root = try { MiniJson.parse(text) } catch (e: JsonParseException) {
             return AegisParseResult.Rejected(AegisRejection.NOT_JSON)
         }
         val top = root as? Map<*, *> ?: return AegisParseResult.Rejected(AegisRejection.UNSUPPORTED_FORMAT)

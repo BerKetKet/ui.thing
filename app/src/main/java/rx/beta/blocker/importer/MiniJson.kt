@@ -6,10 +6,15 @@ class JsonParseException : Exception("invalid JSON")
 /**
  * Small strict JSON reader, so the Aegis import needs no new dependency (see Q-Rediet-2).
  * Returns Map<String, Any?>, List<Any?>, String, Long, Double, Boolean or null.
- * Rejects trailing garbage, raw control characters in strings and nesting deeper than [MAX_DEPTH].
+ * Rejects trailing garbage, raw control characters in strings, nesting deeper than [MAX_DEPTH]
+ * and number literals longer than [MAX_NUMBER_CHARS]. Linear in the input size: no backtracking,
+ * and recursion is bounded by [MAX_DEPTH].
  */
 internal object MiniJson {
     private const val MAX_DEPTH = 64
+
+    /** Longest number literal accepted; real values (digits, period) have a handful of characters. */
+    private const val MAX_NUMBER_CHARS = 40
 
     fun parse(text: String): Any? {
         val p = Parser(text)
@@ -125,7 +130,7 @@ internal object MiniJson {
             val start = i
             while (i < s.length && s[i] in "+-0123456789.eE") i++
             val token = s.substring(start, i)
-            if (token.isEmpty()) throw JsonParseException()
+            if (token.isEmpty() || token.length > MAX_NUMBER_CHARS) throw JsonParseException()
             return token.toLongOrNull() ?: token.toDoubleOrNull() ?: throw JsonParseException()
         }
     }
