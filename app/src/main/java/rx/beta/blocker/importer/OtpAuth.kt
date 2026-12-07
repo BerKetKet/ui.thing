@@ -41,6 +41,13 @@ object OtpAuth {
     private val LINE_CHARS = Regex("[\\r|\\n|\\t|\\u00A0]+")
 
     /**
+     * A literal `%3A` in a name or issuer, any case (D14 extended). The engine decodes the path
+     * and then splits it on ':' AND on the text "%3A" (OtpEntryFields.kt:181-190), so the text
+     * would cut the name short or shift the issuer/name split just like a colon does.
+     */
+    private val PERCENT_3A = Regex("%3A", RegexOption.IGNORE_CASE)
+
+    /**
      * The field to store, or null when the engine could not represent the account faithfully
      * (digits or period outside its limits, or an invalid base32 secret).
      */
@@ -61,10 +68,11 @@ object OtpAuth {
      *   secret with stray trailing bits is normalised exactly as the engine would.
      * - `<A>`: `SHA1`, `SHA256` or `SHA512`, the enum name (TokenCalculator.kt:145-146).
      *
-     * One deliberate difference: the engine's parser splits the decoded path on EVERY ':'
-     * (OtpEntryFields.kt:181-190), so an issuer or name containing ':' would come back with the
-     * name cut short. Colons are therefore replaced by a space in the PATH only. The `issuer=`
-     * parameter, which the parser prefers (:192-194), keeps the issuer exactly; only a colon
+     * One deliberate difference (D14, extended 2026-12-08): the engine's parser decodes the path
+     * and splits it on EVERY ':' and on the text "%3A" (OtpEntryFields.kt:181-190), so an issuer
+     * or name containing ':' or a literal `%3A` (any case) would come back with the name cut
+     * short. Both are therefore replaced by a space in the PATH only. The `issuer=` parameter,
+     * which the parser prefers (:192-194), keeps the issuer exactly; only a colon or `%3A`
      * inside the NAME is lost.
      *
      * Contains the secret: treat the result as sensitive.
@@ -76,8 +84,8 @@ object OtpAuth {
 
         val issuer = LINE_CHARS.replace(account.issuer, "").ifEmpty { DEFAULT_ISSUER }
         val name = LINE_CHARS.replace(account.name, "").ifEmpty { DEFAULT_NAME }
-        val pathIssuer = uriEncode(issuer.replace(':', ' '))
-        val pathName = uriEncode(name.replace(':', ' '))
+        val pathIssuer = uriEncode(forPath(issuer))
+        val pathName = uriEncode(forPath(name))
 
         return "otpauth://totp/$pathIssuer%3A$pathName" +
             "?secret=${uriEncode(secret)}" +
@@ -86,6 +94,13 @@ object OtpAuth {
             "&issuer=${uriEncode(issuer)}" +
             "&algorithm=${account.algorithm.name}"
     }
+
+    /**
+     * Text safe for the path part: every ':' and every `%3A` (any case) becomes one space. Done in
+     * one pass over the already line-cleaned text; a replacement puts a space between its
+     * neighbours, so it can never join two pieces into a new `%3A`.
+     */
+    private fun forPath(s: String): String = PERCENT_3A.replace(s.replace(':', ' '), " ")
 
     /** Android `Uri.encode(s)`: leaves letters, digits and `_-!.~'()*`; `%XX` (upper-case) per UTF-8 byte. */
     internal fun uriEncode(s: String): String {

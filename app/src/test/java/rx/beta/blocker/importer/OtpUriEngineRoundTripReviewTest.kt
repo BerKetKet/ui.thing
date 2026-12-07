@@ -3,7 +3,6 @@ package rx.beta.blocker.importer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.Random
@@ -17,7 +16,9 @@ import java.util.Random
  * issuer, name, secret, digits, period and algorithm: the `isOTPUri` regex on the raw string,
  * `removeSpaceChars`, Android `Uri` semantics (authority, decoded path, query parameters with
  * '+' as space), `validateAndGetNameInPath`, `split(":", "%3A")`, `removeLineChars`.
- * It is a model, not the engine: nothing here has run against the real Android `Uri`.
+ * It is a model, not the engine: nothing here has run against the real Android `Uri`. The U1
+ * tests below therefore prove "the importer's output is safe for the engine AS MODELLED here",
+ * not "for the real engine".
  */
 class OtpUriEngineRoundTripReviewTest {
 
@@ -96,8 +97,12 @@ class OtpUriEngineRoundTripReviewTest {
     /** Importer cleaning that is documented: line chars and pipe removed, blank gives the engine default. */
     private fun cleaned(s: String, default: String) = s.replace(Regex("[\\r|\\n|\\t|\\u00A0]+"), "").ifEmpty { default }
 
-    /** The one documented name change (D14: ':' becomes a space) plus the engine's own trailing trim. */
-    private fun expectedEngineName(name: String) = cleaned(name, "OTP").replace(':', ' ').trimEnd { it <= ' ' }
+    /**
+     * The documented name change (D14 extended: ':' and a literal "%3A" of any case become a
+     * space) plus the engine's own trailing trim.
+     */
+    private fun expectedEngineName(name: String) =
+        cleaned(name, "OTP").replace(':', ' ').replace(Regex("%3A", RegexOption.IGNORE_CASE), " ").trimEnd { it <= ' ' }
 
     // Things that must keep working
 
@@ -113,6 +118,7 @@ class OtpUriEngineRoundTripReviewTest {
         val awkward = listOf(
             "plain", "with space", "\u00fcn\u00ef\u00a9\u2615 \ud83d\ude00", "a/b?c#d", "q\"uote's", "100%", "%41", "%3a", "3A", "% 3A", "%", "a+b", "a&b=c",
             "x:y", "ends:", ":starts", "multi:colon:name", "tab\there", "pipe|here", "\u00a0nbsp", "'()*!~_-.",
+            "100%3Adone", "a%3Ab", "%3A", "x%3A", "%3A%3A", "%%3A3A", "%3%3AA",
         )
         for (i in awkward) for (n in awkward) {
             val v = engineView(acct(issuer = i, name = n))
@@ -152,19 +158,36 @@ class OtpUriEngineRoundTripReviewTest {
         assertTrue("fuzz hit only $engineAccepted engine-valid inputs", engineAccepted > 500)
     }
 
-    // BUG P-URI-1: the engine splits the decoded path on "%3A" as well as ':'.
+    // U1 (fixed): the engine splits the decoded path on "%3A" as well as ':'. D14 extended.
 
-    @Ignore("BUG: a name containing the literal text %3A is cut short by the engine's split on \"%3A\" (D14 only handles ':')")
     @Test fun aNameContainingLiteralPercent3AIsNotCutShort() {
-        for (name in listOf("100%3Adone", "a%3Ab", "%3A", "x%3A")) {
-            assertEquals("name '$name'", cleaned(name, "OTP"), engineView(acct(name = name)).name)
+        // The "name" the engine reads is the importer's name with %3A turned into a space, never
+        // a prefix of it: nothing after the %3A is lost.
+        for (name in listOf("100%3Adone", "a%3Ab", "%3A", "x%3A", "100%3adone", "A%3aB")) {
+            assertEquals("name '$name'", expectedEngineName(name), engineView(acct(name = name)).name)
+        }
+        assertEquals("100 done", engineView(acct(name = "100%3Adone")).name)
+        assertEquals("100 done", engineView(acct(name = "100%3adone")).name)
+    }
+
+    @Test fun anIssuerContainingLiteralPercent3ADoesNotCorruptTheName() {
+        for (issuer in listOf("x%3Ay", "%3A", "a%3A", "x%3ay", "%3a")) {
+            assertEquals("issuer '$issuer'", "bob", engineView(acct(issuer = issuer, name = "bob")).name)
         }
     }
 
-    @Ignore("BUG: an issuer containing the literal text %3A shifts the engine's path split, so the account NAME is read as part of the issuer")
-    @Test fun anIssuerContainingLiteralPercent3ADoesNotCorruptTheName() {
-        for (issuer in listOf("x%3Ay", "%3A", "a%3A")) {
-            assertEquals("issuer '$issuer'", "bob", engineView(acct(issuer = issuer, name = "bob")).name)
+    @Test fun theIssuerParameterKeepsALiteralPercent3AUnchanged() {
+        assertEquals("x%3Ay", engineView(acct(issuer = "x%3Ay", name = "bob")).issuer)
+        assertEquals("x%3ay", engineView(acct(issuer = "x%3ay", name = "bob")).issuer)
+    }
+
+    @Test fun replacingPercent3ACanNeverCreateANewOne() {
+        // "%%3A3A" and "%3%3AA" would contain "%3A" again if the replacement joined its neighbours.
+        for (name in listOf("%%3A3A", "%3%3AA", "%%%3A3A3A")) {
+            val uri = OtpAuth.toOtpAuthUri(acct(name = name))!!
+            val path = uri.substringAfter("otpauth://totp/").substringBefore('?')
+            // exactly one separator "%3A" in the path, the one between issuer and name
+            assertEquals(path, 1, Regex("%3A", RegexOption.IGNORE_CASE).findAll(path).count())
         }
     }
 }

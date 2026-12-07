@@ -3,13 +3,13 @@ package rx.beta.blocker.importer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.util.Random
 
 /**
  * Review of [AegisImportPlanner]: properties over random inputs (what the existing example
- * tests cannot show) and two bugs. The main safety promise is "never overwrite an existing OTP".
+ * tests cannot show) and the bugs A1 and A2, fixed in `importer-fixes` (D16 and the title map).
+ * The main safety promise is "never overwrite an existing OTP".
  */
 class AegisImportPlannerReviewTest {
 
@@ -80,6 +80,30 @@ class AegisImportPlannerReviewTest {
         }
     }
 
+    @Test fun aSkipOnlyEverComesFromOtpThatExistedBeforeTheRun() {
+        // D16 as a property: whenever an account is reported SkippedHasOtp, at least one existing
+        // entry with hasOtp = true matches one of its candidate titles.
+        val rnd = Random(4242)
+        repeat(5_000) {
+            val accounts = randomAccounts(rnd, 1 + rnd.nextInt(10))
+            val existing = randomExisting(rnd, accounts)
+            val plan = AegisImportPlanner.plan(accounts, existing)
+            for (a in plan.actions) if (a is AegisImportAction.SkippedHasOtp) {
+                val acc = a.account
+                val raw = when {
+                    acc.issuer.isEmpty() -> listOf(acc.name)
+                    acc.name.isEmpty() -> listOf(acc.issuer)
+                    else -> listOf(acc.issuer, "${acc.issuer} (${acc.name})", "${acc.issuer}: ${acc.name}")
+                }
+                val candidates = raw.map { it.trim().lowercase() }.toSet()
+                assertTrue(
+                    "skipped without a pre-existing OTP entry: $acc",
+                    existing.any { it.hasOtp && it.title.trim().lowercase() in candidates },
+                )
+            }
+        }
+    }
+
     @Test fun anAmbiguousAccountChangesNoEntry() {
         val existing = listOf(ExistingEntry("1", "GitHub", false), ExistingEntry("2", "github", false))
         val plan = AegisImportPlanner.plan(listOf(acct("GitHub", "alice"), acct("GitHub", "alice")), existing)
@@ -96,27 +120,29 @@ class AegisImportPlannerReviewTest {
         assertTrue("took $ms ms", ms < 5_000)
     }
 
-    // Bugs
+    // Bugs, fixed
 
-    @Ignore("BUG A1: an account is reported SkippedHasOtp (\"already has OTP\") because of an entry THIS run just attached to a different account, so the second account is silently dropped")
+    /** A1: one entry "Google" without OTP, two different Google accounts in the file. */
     @Test fun aSkipIsNeverCausedByThisRunsOwnEarlierAttach() {
-        // One entry "Google" without OTP, two different Google accounts in the file.
         val plan = AegisImportPlanner.plan(
             listOf(acct("Google", "alice@example.test", "JBSWY3DPEHPK3PXP"), acct("Google", "bob@example.test", "GEZDGNBVGY3TQOJQ")),
             listOf(ExistingEntry("g", "Google", hasOtp = false)),
         )
         val second = plan.actions[1]
         assertFalse("second account dropped as 'already has OTP': $second", second is AegisImportAction.SkippedHasOtp)
+        // D16: both are Ambiguous, neither is attached.
+        assertEquals(listOf(true, true), plan.actions.map { it is AegisImportAction.Ambiguous })
     }
 
-    @Ignore("BUG A1: same cause with an entry created earlier in the run: (GitHub, no name) then (GitHub, bob) drops bob")
+    /** A1: same cause with an entry created earlier in the run: (GitHub, no name) then (GitHub, bob). */
     @Test fun aSkipIsNeverCausedByAnEntryCreatedEarlierInTheSameRun() {
         val plan = AegisImportPlanner.plan(listOf(acct("GitHub", ""), acct("GitHub", "bob")), emptyList())
         val second = plan.actions[1]
         assertFalse("second account dropped as 'already has OTP': $second", second is AegisImportAction.SkippedHasOtp)
+        assertTrue("second account must be Ambiguous: $second", second is AegisImportAction.Ambiguous)
     }
 
-    @Ignore("BUG A2: plan() is quadratic (every account scans and lower-cases the whole pool); 30,000 accounts, well under the 5 MiB cap, take far longer than 3 s")
+    /** A2: the old quadratic scan needed 7.7 s for 20,000 accounts. */
     @Test fun planScalesToTheLargestAcceptedFile() {
         val accounts = (0 until 30_000).map { acct("Issuer$it", "n$it") }
         val t0 = System.nanoTime()

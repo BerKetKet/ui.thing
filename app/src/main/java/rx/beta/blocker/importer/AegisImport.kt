@@ -136,9 +136,23 @@ object AegisImport {
      * lengths whose remainder modulo 8 is 0, 2, 4, 5 or 7 (a 5-byte group never ends after
      * 1, 3 or 6 characters). An invalid secret inside an otpauth URI is only logged by the
      * engine (OtpEntryFields.kt:197-203), leaving an entry without a secret, so it is rejected here.
+     *
+     * ASCII only: `String.uppercase()` maps some non-ASCII letters to ASCII ones (U+017F to S,
+     * U+0131 to I, U+00DF to SS), which would turn a non-base32 character into a valid one and
+     * silently change the key. Only a-z is upper-cased; anything else non-ASCII stays and fails.
      */
     internal fun normalizeBase32(raw: String): String? {
-        val s = raw.filterNot { it.isWhitespace() }.uppercase(Locale.ROOT).trimEnd('=')
+        val sb = StringBuilder(raw.length)
+        for (c in raw) {
+            when {
+                c.isWhitespace() -> Unit
+                c in 'a'..'z' -> sb.append(c - ('a' - 'A'))
+                else -> sb.append(c)
+            }
+        }
+        var end = sb.length
+        while (end > 0 && sb[end - 1] == '=') end--
+        val s = sb.substring(0, end)
         if (s.isEmpty()) return null
         if (!s.all { it in 'A'..'Z' || it in '2'..'7' }) return null
         if (s.length % 8 !in VALID_BASE32_REMAINDERS) return null
@@ -148,8 +162,19 @@ object AegisImport {
     private val VALID_BASE32_REMAINDERS = setOf(0, 2, 4, 5, 7)
 }
 
-/** An entry already in the vault, as the matcher needs to see it. Recycle Bin/Templates excluded by the caller. */
-data class ExistingEntry(val id: String, val title: String, val hasOtp: Boolean)
+/**
+ * An entry already in the vault, as the matcher needs to see it. Recycle Bin/Templates excluded
+ * by the caller. [hasOtp] must mean "the engine reads an OTP from this entry": build it with
+ * [fromFieldNames] (or [OtpPresence.hasOtp]) from the entry's custom field names, not by looking
+ * at the `otp` field alone (H1).
+ */
+data class ExistingEntry(val id: String, val title: String, val hasOtp: Boolean) {
+    companion object {
+        /** [hasOtp] is derived from every OTP form the engine reads, see [OtpPresence]. */
+        fun fromFieldNames(id: String, title: String, fieldNames: Iterable<String>) =
+            ExistingEntry(id, title, OtpPresence.hasOtp(fieldNames))
+    }
+}
 
 sealed interface AegisImportAction {
     val account: AegisAccount
@@ -160,10 +185,13 @@ sealed interface AegisImportAction {
     /** No match: create a new entry (empty password) in [group]. */
     data class CreateEntry(val title: String, val group: String, override val account: AegisAccount) : AegisImportAction
 
-    /** Matched an entry that already has OTP: leave it alone. */
+    /** Matched an entry that had OTP before this run: leave it alone. */
     data class SkippedHasOtp(override val account: AegisAccount) : AegisImportAction
 
-    /** Several entries without OTP match: do nothing rather than guess which one. */
+    /**
+     * Cannot tell which entry this account belongs to (several candidate entries, or another
+     * account of the same run matches the same entry): do nothing rather than guess (D16).
+     */
     data class Ambiguous(override val account: AegisAccount) : AegisImportAction
 }
 
@@ -186,37 +214,76 @@ object AegisImportPlanner {
     /**
      * Conservative matching (Phase 4 task 4): an existing entry matches only if its title equals,
      * case-insensitively, `issuer`, `issuer (name)` or `issuer: name` (just `name` when there is
-     * no issuer). Matched entries get the OTP only if they have none; everything else becomes a
-     * new entry in [AEGIS_IMPORT_GROUP].
+     * no issuer). A matched entry gets the OTP only if it had none before the run.
      *
-     * Entries created or updated earlier in the same run count as existing for later accounts, so
-     * duplicates inside one file do not create duplicates, and importing the same file twice
-     * creates nothing the second time.
+     * Rules (D16):
+     *  - a match with an entry that had OTP BEFORE the run: [AegisImportAction.SkippedHasOtp]. A
+     *    skip is never caused by this run's own actions;
+     *  - no match at all: [AegisImportAction.CreateEntry];
+     *  - exactly one entry without OTP matches and no other account of the run matches it:
+     *    [AegisImportAction.AddOtp];
+     *  - otherwise [AegisImportAction.Ambiguous]: several candidate entries, or the entry is also
+     *    matched by another account of the same file (all of those accounts are ambiguous, none
+     *    is attached), or the account matches an entry that an earlier account of this run is
+     *    creating (the account that creates it keeps its CreateEntry).
+     *
+     * Importing the same file twice therefore creates and attaches nothing the second time.
+     *
+     * Runs in time linear in accounts + existing entries: titles are indexed once in a map.
      */
     fun plan(accounts: List<AegisAccount>, existing: List<ExistingEntry>): AegisImportPlan {
-        val pool = existing.toMutableList()
-        val actions = ArrayList<AegisImportAction>()
-        var fresh = 0
+        // normalized title -> indices into [existing]
+        val byTitle = HashMap<String, MutableList<Int>>(existing.size * 2)
+        existing.forEachIndexed { i, e -> byTitle.getOrPut(norm(e.title)) { ArrayList(1) }.add(i) }
+
+        // Pass 1: classify each account against the vault as it was before the run, plus the
+        // titles this run creates for earlier accounts.
+        val createdTitles = HashSet<String>()
+        val claims = IntArray(existing.size) // how many accounts match each existing entry
+        val rows = ArrayList<Row>(accounts.size)
         for (a in accounts) {
             val candidates = candidateTitles(a)
-            val hits = pool.withIndex().filter { norm(it.value.title) in candidates }
-            when {
-                hits.isEmpty() -> {
-                    val title = newEntryTitle(a)
-                    actions.add(AegisImportAction.CreateEntry(title, AEGIS_IMPORT_GROUP, a))
-                    pool.add(ExistingEntry("new:${fresh++}", title, hasOtp = true))
-                }
-                hits.any { it.value.hasOtp } -> actions.add(AegisImportAction.SkippedHasOtp(a))
-                hits.size == 1 -> {
-                    val (index, entry) = hits[0]
-                    actions.add(AegisImportAction.AddOtp(entry.id, a))
-                    pool[index] = entry.copy(hasOtp = true)
-                }
-                else -> actions.add(AegisImportAction.Ambiguous(a))
+            val hits = ArrayList<Int>(2)
+            for (c in candidates) byTitle[c]?.let { hits.addAll(it) }
+            hits.sort()
+            if (hits.any { existing[it].hasOtp }) {
+                rows.add(Row(a, Kind.SKIP, hits, false))
+                continue
             }
+            val matchesCreated = candidates.any { it in createdTitles }
+            if (hits.isEmpty() && !matchesCreated) {
+                createdTitles.add(norm(newEntryTitle(a)))
+                rows.add(Row(a, Kind.CREATE, hits, false))
+            } else {
+                for (h in hits) claims[h]++
+                rows.add(Row(a, Kind.CLAIM, hits, matchesCreated))
+            }
+        }
+
+        // Pass 2: an entry is attached only when exactly one account claims it.
+        val actions = ArrayList<AegisImportAction>(accounts.size)
+        for (r in rows) {
+            actions.add(
+                when (r.kind) {
+                    Kind.SKIP -> AegisImportAction.SkippedHasOtp(r.account)
+                    Kind.CREATE -> AegisImportAction.CreateEntry(newEntryTitle(r.account), AEGIS_IMPORT_GROUP, r.account)
+                    Kind.CLAIM -> {
+                        val only = r.hits.singleOrNull()
+                        if (!r.matchesCreated && only != null && claims[only] == 1) {
+                            AegisImportAction.AddOtp(existing[only].id, r.account)
+                        } else {
+                            AegisImportAction.Ambiguous(r.account)
+                        }
+                    }
+                },
+            )
         }
         return AegisImportPlan(actions)
     }
+
+    private enum class Kind { SKIP, CREATE, CLAIM }
+
+    private class Row(val account: AegisAccount, val kind: Kind, val hits: List<Int>, val matchesCreated: Boolean)
 
     private fun norm(s: String) = s.trim().lowercase(Locale.ROOT)
 
