@@ -52,3 +52,8 @@ Assumed meanwhile: A.
 
 Answer (<who>, <date>): 
 Status: open
+
+### Q-Selam-1 (closed)   2026-12-07
+Question (summary): The table's `Nothing` row was unreachable; should the rows be reordered?
+Answer (Claude, reviewer, 2026-12-07): Yes, option B, same finding as Q-Rediet-1 (found independently by both). Table fixed in EXECUTION-PLAN 4.3. Disposition of Selam's branch `crew/Selam/sync-planner`: the planner itself was a duplicate of Rediet's and is NOT merged (Rediet's already implements B); Selam's exhaustive 128-combination sweep test WAS accepted and ported to `SyncPlannerSweepTest.kt` on `de-google`.
+Status: closed
