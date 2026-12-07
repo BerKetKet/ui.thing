@@ -111,18 +111,41 @@ object AegisImport {
             "SHA512" -> AegisAlgorithm.SHA512
             else -> return null
         }
-        val digits = (info["digits"] as? Long)?.takeIf { it in 6..8 }?.toInt() ?: return null
-        val period = (info["period"] as? Long)?.takeIf { it in 1..3600 }?.toInt() ?: return null
+        val digits = (info["digits"] as? Long)?.takeIf { it in MIN_DIGITS..MAX_DIGITS }?.toInt() ?: return null
+        val period = (info["period"] as? Long)?.takeIf { it in MIN_PERIOD..MAX_PERIOD }?.toInt() ?: return null
         return AegisAccount(issuer, name, secret, algorithm, digits, period)
     }
 
-    /** Uppercase, strip spaces and '=' padding; null if empty or not valid RFC 4648 base32. */
+    // Limits an imported account must satisfy. They are the intersection of what Aegis can export
+    // and what the KeePassDX engine can use; outside them the engine silently falls back to a
+    // default (period 30) or ends up with no secret, which would produce wrong codes without
+    // any error. Sources:
+    //  - Aegis digits 1..10: OtpInfo.java:95-97 (31-bit truncation); engine digits 4..18:
+    //    database/.../otp/OtpElement.kt:238-239 (isValidDigits, :251)
+    //  - engine period 1..900: OtpElement.kt:235-236 (isValidPeriod, :247); on violation the URI
+    //    parser swallows the exception and keeps 30 s (OtpEntryFields.kt:227-234)
+    internal const val MIN_DIGITS = 4
+    internal const val MAX_DIGITS = 10
+    internal const val MIN_PERIOD = 1
+    internal const val MAX_PERIOD = 900
+
+    /**
+     * Normalizes a base32 secret exactly as strictly as the engine accepts it, or returns null.
+     * Whitespace and lowercase are tolerated and '=' padding only at the end (engine regex,
+     * OtpElement.kt:255-260, replaceBase32Chars :270-279). The engine regex also only allows
+     * lengths whose remainder modulo 8 is 0, 2, 4, 5 or 7 (a 5-byte group never ends after
+     * 1, 3 or 6 characters). An invalid secret inside an otpauth URI is only logged by the
+     * engine (OtpEntryFields.kt:197-203), leaving an entry without a secret, so it is rejected here.
+     */
     internal fun normalizeBase32(raw: String): String? {
-        val s = raw.filter { it != ' ' && it != '=' }.uppercase(Locale.ROOT)
+        val s = raw.filterNot { it.isWhitespace() }.uppercase(Locale.ROOT).trimEnd('=')
         if (s.isEmpty()) return null
         if (!s.all { it in 'A'..'Z' || it in '2'..'7' }) return null
+        if (s.length % 8 !in VALID_BASE32_REMAINDERS) return null
         return s
     }
+
+    private val VALID_BASE32_REMAINDERS = setOf(0, 2, 4, 5, 7)
 }
 
 /** An entry already in the vault, as the matcher needs to see it. Recycle Bin/Templates excluded by the caller. */

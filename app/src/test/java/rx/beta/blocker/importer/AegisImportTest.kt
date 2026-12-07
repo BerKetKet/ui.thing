@@ -51,7 +51,7 @@ class AegisImportTest {
             entry(secret = "not*base32!"),
             entry(secret = ""),
             entry(algo = "MD5"),
-            entry(digits = "4"),
+            entry(digits = "3"),
             entry(digits = "12"),
             entry(period = "0"),
             entry(issuer = "", name = ""),
