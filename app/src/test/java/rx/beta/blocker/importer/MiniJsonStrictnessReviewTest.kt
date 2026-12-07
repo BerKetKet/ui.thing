@@ -3,13 +3,12 @@ package rx.beta.blocker.importer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Ignore
 import org.junit.Test
 
 /**
  * Review of [MiniJson]. Its KDoc and D15 call it a "strict" reader. These tests check the
- * strictness claims at their edges. Each @Ignore'd test fails today; see
- * docs/reports/review-pure-code.md (findings J1 to J4) for evidence and a suggested fix.
+ * strictness claims at their edges. The four bugs found by the review (J1 to J4, see
+ * docs/reports/review-pure-code.md) are fixed in `importer-fixes`; their tests are live now.
  */
 class MiniJsonStrictnessReviewTest {
 
@@ -37,26 +36,26 @@ class MiniJsonStrictnessReviewTest {
         for (bad in listOf("\"\\u41\"", "\"\\u004\"", "\"\\u 041\"", "\"\\u00g1\"", "\"\\u0x41\"")) rejects(bad)
     }
 
-    // Bugs
+    // Bugs, fixed
 
-    @Ignore("BUG J1: 65 nested levels are accepted although the documented limit is 64 (check is depth > MAX_DEPTH with the top value at depth 0)")
+    /** J1 */
     @Test fun sixtyFiveNestedLevelsAreRejected() {
         rejects("[".repeat(65) + "]".repeat(65))
         rejects("{\"a\":".repeat(65) + "0" + "}".repeat(65))
     }
 
-    @Ignore("BUG J2: \\u escapes accept a sign (toIntOrNull(16)): \\u+041 reads as 'A' and \\u-001 as U+FFFF")
+    /** J2 */
     @Test fun unicodeEscapesWithASignAreRejected() {
         rejects("\"\\u+041\"")
         rejects("\"\\u-001\"")
     }
 
-    @Ignore("BUG J3: numbers with leading zeros are accepted (01, -01, [01]); JSON forbids them")
+    /** J3 */
     @Test fun numbersWithLeadingZerosAreRejected() {
         for (bad in listOf("01", "-01", "00", "[01]", "{\"digits\":06}")) rejects(bad)
     }
 
-    @Ignore("BUG J4: numbers with a leading plus (+1) or without digits on one side of the dot (.5, 5.) are accepted; JSON forbids them")
+    /** J4 */
     @Test fun numbersWithPlusOrBareDotAreRejected() {
         for (bad in listOf("+1", "[+1]", ".5", "5.", "-.5", "[5.]")) rejects(bad)
     }

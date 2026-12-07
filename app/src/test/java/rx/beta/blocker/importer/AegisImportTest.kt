@@ -154,9 +154,15 @@ class AegisImportTest {
         assertEquals(1, p.skipped)
     }
 
+    /**
+     * Changed by importer-fixes (D16). Before: the second copy matched the entry the first one
+     * had just created and was reported "skipped, already has OTP" (a false message: the OTP was
+     * not there before the run). Now the first copy creates the entry and the second is
+     * Ambiguous, so the owner is told about it. Nothing is created twice either way.
+     */
     @Test fun duplicatesInsideOneFileDoNotCreateDuplicates() {
         val p = plan(listOf(acct(), acct()))
-        assertEquals(1, p.created); assertEquals(1, p.skipped)
+        assertEquals(1, p.created); assertEquals(1, p.ambiguous); assertEquals(0, p.skipped)
     }
 
     @Test fun reimportingTheSameFileCreatesNothingNew() {
