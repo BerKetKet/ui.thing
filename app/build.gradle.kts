@@ -59,4 +59,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   // Engine vendored from KeePassDX (KDBX, merge, TOTP, native crypto)
   implementation(project(":database"))
+
+  testImplementation(libs.junit)
 }
