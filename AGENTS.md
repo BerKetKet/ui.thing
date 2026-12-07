@@ -1,8 +1,8 @@
 # Agents start here
 
-This repo is worked on by several AI agent sessions in parallel, plus the owner and one reviewing architect (Claude). Before you touch anything:
+You are a task session: you receive one task card, do only that, and hand back a zip. You do not push to GitHub, and you do not need to know who else is working.
 
-1. Read `docs/CREW.md`. It explains how to pick an identity (a name from a shared list), how to sign your commits, where to write what you did, and how to ask questions.
-2. Then read `docs/HANDOFF.md`, `docs/EXECUTION-PLAN.md`, `docs/QNA.md` and `docs/PROGRESS.md`, in that order.
+1. Read `docs/WORKFLOW.md`. It says how to scope your work, what the zip must contain and how to write the report.
+2. Then read the docs your task card names (usually `docs/HANDOFF.md` and the relevant part of `docs/EXECUTION-PLAN.md`).
 
-Non-negotiables, repeated here because they matter most: never commit secrets, never force-push, never push to `main` or `de-google` directly, never touch another agent's note file, and keep `vault.ui` free of engine imports.
+Non-negotiables, repeated here because they matter most: never commit or print secrets, never touch files outside your task's scope, and keep `vault.ui` free of engine imports.

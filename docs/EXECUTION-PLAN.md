@@ -7,8 +7,8 @@ Written 2026-12-07. Every engine call named below was read in the KeePassDX 4.5.
 ## 0. Ground rules
 
 ### Working agreement
-- **Several agents work in parallel.** Follow `CREW.md` (pick an identity, sign commits, write notes in your own file, claim tasks, work on `crew/<Name>/...` branches, ask in `QNA.md`). Where this plan says "report in `PROGRESS.md`", the agent that completes a phase writes the report and lists the crew names who contributed; the reviewer reads the crew notes too.
-- One phase at a time, in order. Each phase ends with a build, a device test, a commit on its own branch (`phase-1-unlock`, `phase-2-sync`, and so on), and a written report appended to `docs/PROGRESS.md` (template in section 9). Do not start the next phase before the report exists. The reviewer reads the report and the diff.
+- **Task sessions.** Work arrives as task cards (`docs/tasks/`), each carried out by a fresh session that follows `docs/WORKFLOW.md`: only the files on its card, a report in `docs/reports/<slug>.md`, delivery as a zip, no pushing.
+- Phases are an order guide: do not start work whose earlier phase is unbuilt unless it is pure logic. The reviewer tracks what is merged in `docs/PROGRESS.md`; a phase counts as done only after a build and a device test by the owner.
 - The person is the owner and runs everything on their own phone. Steps marked **[OWNER]** need them (a vault file, a password, a tap on the device). Ask for exactly that and wait; do not invent substitutes.
 - Walk the owner through any design decision not already made below, with reasoning. Do not pick defaults silently. Decisions already made are in section 1 and can be vetoed by the owner before work starts.
 - Plain, copy-pasteable shell commands. Quote globs (zsh fails on unquoted `--include=*.kt`). Gradle downloads time out on this connection: rerun, it resumes.
@@ -45,6 +45,8 @@ Written 2026-12-07. Every engine call named below was read in the KeePassDX 4.5.
 | D11 | Aegis import: plain (unencrypted) JSON export only. Encrypted Aegis exports (scrypt) are out of scope; tell the owner to export plain, import, then delete the file. | Avoids a crypto dependency. |
 | D12 | Local vault file: `filesDir/master.keepass.kdbx`. Base-hash state: `SharedPreferences("sync_state")` key `hash`. Binary cache dir: `cacheDir/bin`. | Same layout as the working fork. |
 | D13 | **The Koofr account is hardcoded and cannot be changed.** `object KoofrAccount { const val EMAIL = "berketket@protonmail.com" }` in `rx.beta.blocker/koofr/KoofrAccount.kt`, the only place the email appears. The first-launch login panel shows **only an app-password field** (not even the email). The credential store keeps only the app password and the mount id. No account switching anywhere. | Owner's decision (2026-12-07): single user, one account, minimum typing. The repo is public, so the email is visible in source; the owner accepted that. |
+| D14 | In the OTP URI path an account name or issuer containing `:` has the colon replaced by a space (the issuer keeps its colon through the `issuer=` parameter). | The engine's URI parser splits the path on every `:` and would silently truncate the name; losing a colon in a rare account name is the smaller harm. |
+| D15 | The Aegis import uses its own strict reader (`importer/MiniJson.kt`), no JSON dependency, and rejects files over 5 MiB. Limits follow the engine: period 1..900, digits 4..10, base32 secret length modulo 8 in {0,2,4,5,7}. | Constraint 7 forbids new dependencies; `org.json` is a stub in host tests; the engine silently falls back to defaults on out-of-range values, which would give wrong codes. |
 
 ## 2. Package layout to create
 
@@ -71,7 +73,7 @@ app/src/test/java/rx/beta/blocker/  unit tests (SyncPlannerTest, EntryMapperTest
 
 ## 3. Phase 1: engine host, unlock, read-only vault
 
-Goal: open a real `.kdbx` with a password and see its real entries in the UI. No network. Branch `phase-1-unlock`.
+Goal: open a real `.kdbx` with a password and see its real entries in the UI. No network.
 
 ### Tasks
 1. **Test vault [OWNER].** Ask for a throwaway `.kdbx` with a password only and a few entries, ideally one with a TOTP field and one inside a subgroup. Not the real vault. Install it:
@@ -107,7 +109,7 @@ Goal: open a real `.kdbx` with a password and see its real entries in the UI. No
    - Walk `database.rootGroup` recursively with `getChildGroups()` and `getChildEntries()`. Skip any group where `database.groupIsInRecycleBin(group)` or `database.groupIsInTemplates(group)` is true.
    - `EntrySummary(id = entry.nodeId.id.toString(), title, username, group)`; group per D4. Entry ids are UUIDs (`NodeIdUUID`). Sort by title case-insensitively.
    - `EntryDetail` from `database.getEntryInfoById(entryId, raw = false)`: title, username, `String(password)`, url, notes, group per D4. `totpSecret`: leave `""` in phase 1; phase 4 fills it.
-5. **`engine/KdbxVaultRepository.kt`.** Implements every member of `VaultRepository`. In phase 1: `entries` is a `StateFlow` rebuilt after unlock and after `lock()` (empty list); `entry(id)` emits the detail or `null`; `save`, `delete` throw `UnsupportedOperationException` for now (phase 3 implements them); `totp(id)` returns `emptyFlow()`; `generatePassword` per D8 (implement now, it is trivial); `syncState` is a constant `SyncState.Offline("Not connected")`; `incoming` is `emptyFlow()`; `lock()` calls the engine.
+5. **`engine/KdbxVaultRepository.kt`.** Implements every member of `VaultRepository`. In phase 1: `entries` is a `StateFlow` rebuilt after unlock and after `lock()` (empty list); `entry(id)` emits the detail or `null`; `save`, `delete` throw `UnsupportedOperationException` for now (phase 3 implements them); `totp(id)` returns `emptyFlow()`; `generatePassword` delegates to the already merged `engine/Passwords.kt` (D8); `syncState` is a constant `SyncState.Offline("Not connected")`; `incoming` is `emptyFlow()`; `lock()` calls the engine.
 6. **`vault.ui/AppGate.kt` and `UnlockScreen.kt`.** New UI, following `UI-SPEC.md` rules.
    ```kotlin
    sealed interface AppGate {
@@ -144,12 +146,12 @@ Goal: log in to Koofr once, restore the vault from `/keepass/master.keepass.kdbx
 ### Tasks
 1. **Dependencies and manifest.** Add `com.squareup.retrofit2:retrofit:3.0.0` and `converter-gson:3.0.0` to `gradle/libs.versions.toml` (aliases `retrofit`, `retrofit-converter-gson`) and `app/build.gradle.kts`. Add `<uses-permission android:name="android.permission.INTERNET" />`. Nothing else.
 2. **Port the Koofr files** as above. `KoofrCredentialStore` already uses an AES-GCM Keystore key; keep it. Per D13 the email comes from `KoofrAccount.EMAIL`: change `koofrLogin` to take only the app password, and make `KoofrCredentialStore` keep only the app password and the mount id. Store the mount id returned by `koofrLogin` (do not hardcode it). `DefaultDatabase.PATH = "/keepass/master.keepass.kdbx"` is a constant, not a secret.
-3. **`sync/SyncPlanner.kt`: pure and unit-tested.** Input: `mine` (md5 of the local file, or null if absent), `base` (last synced hash, or null), `remote` (hash on Koofr, or null if missing), `unlocked: Boolean`. Output, one of:
+3. **`sync/SyncPlanner.kt`: pure and unit-tested. DONE and merged (see `docs/PROGRESS.md`); do not redo, only consume.** Input: `mine` (md5 of the local file, or null if absent), `base` (last synced hash, or null), `remote` (hash on Koofr, or null if missing), `unlocked: Boolean`. Output, one of:
 
    | Condition (first match wins) | Action |
    |---|---|
    | `mine == null` | `DownloadFresh` (no local file yet: restore) |
-   | `remote == mine` and `base == mine` | `Nothing` (all three equal; reviewer decision 2026-12-07, resolves Q-Rediet-1 and Q-Selam-1: the old order made `Nothing` unreachable) |
+   | `remote == mine` and `base == mine` | `Nothing` (all three equal; reviewer decision 2026-12-07: the old order made `Nothing` unreachable) |
    | `remote == mine` and `base != mine` | `RememberHash(mine)` |
    | `remote == null && base == null` | `CreateRemote` |
    | `remote == null` | `MissingRemote` (report an error; never upload over a vault that was deleted remotely) |
@@ -245,7 +247,7 @@ Engine pieces (all in `database/`, package `com.kunzisoft.keepass`): `otp/OtpEle
    - otherwise treat as base32: `OtpElement().apply { setBase32Secret(chars); type = OtpType.TOTP }` with defaults (SHA1, 6 digits, 30 s); reject if it is not valid base32.
    Never log or toast the secret. Clear temporary `CharArray`s.
 3. **Entry panel** already shows `TotpState`. Verify the display `482 917  19s` format and that tapping copies the raw digits (no space).
-4. **Aegis import (D11).** `import/AegisImport.kt`: parse a plain Aegis JSON export (`db.entries[]` with `type`, `name`, `issuer`, `info { secret, algo, digits, period }`; ignore non-`totp` types; reject files with `header.slots` that are not null, which means encrypted). Produce a list of `(issuer, name, OtpModel)`. Matching (conservative): an existing entry matches only if its title equals, case-insensitively, `issuer` or `"issuer (name)"` or `"issuer: name"`; matched entries get the OTP only if they have none; everything else becomes a **new** entry in group `2FA` titled `"issuer (name)"`, empty password. Show a plain-text result: matched N, created N, skipped N (already had OTP), failed N. Use `ActivityResultContracts.OpenDocument` for the file (no storage permission). Needs the vault unlocked. Add a Settings row "Import Aegis JSON" with a callback. Unit-test the parser with a made-up JSON sample (never a real export).
+4. **Aegis import (D11). Pure parts DONE and merged in `importer/` (see `docs/reports/pure-logic-foundations.md` for what is left: picker, Settings row, applying actions through the engine).** Original spec, for reference: `import/AegisImport.kt`: parse a plain Aegis JSON export (`db.entries[]` with `type`, `name`, `issuer`, `info { secret, algo, digits, period }`; ignore non-`totp` types; reject files with `header.slots` that are not null, which means encrypted). Produce a list of `(issuer, name, OtpModel)`. Matching (conservative): an existing entry matches only if its title equals, case-insensitively, `issuer` or `"issuer (name)"` or `"issuer: name"`; matched entries get the OTP only if they have none; everything else becomes a **new** entry in group `2FA` titled `"issuer (name)"`, empty password. Show a plain-text result: matched N, created N, skipped N (already had OTP), failed N. Use `ActivityResultContracts.OpenDocument` for the file (no storage permission). Needs the vault unlocked. Add a Settings row "Import Aegis JSON" with a callback. Unit-test the parser with a made-up JSON sample (never a real export).
 5. **Security:** the imported file contains secrets; read it into memory, never copy it, never log it; tell the owner to delete the export afterwards.
 
 ### Acceptance
@@ -271,7 +273,7 @@ Branch `phase-5-unlock-settings`.
 3. **Unlock screen:** if biometrics are enabled and the key is valid, show the system prompt automatically on first display and a "Use password" fallback; a fingerprint glyph button (drawn with `Canvas`, no icon library) re-triggers the prompt.
 4. **Enable flow:** after a successful password unlock when biometrics are available and not enabled, show a one-time plain panel "Enable fingerprint unlock?" with Enable / Not now; also a Settings row. "Not now" is remembered. (KeePassDX defaults biometrics on; the owner wants the same, so default to offering it once.)
 5. **Lock timeout (D9):** wire `lockTimeoutOptions` to values (`Immediate`, `1 min`, `5 min`, `15 min`, `30 min`), persisted in `SharedPreferences("settings")`. In `MainActivity.onStop` record `SystemClock.elapsedRealtime()`; in `onStart`, if elapsed exceeds the timeout (or the option is Immediate), lock. Default 5 min.
-6. **Clipboard:** unchanged in this plan. The 30 s clear is still the UI's `Handler`, which dies if Android kills the process. Record that limitation in the phase report; the engine-owned clear belongs to the later automation plan.
+6. **Clipboard:** unchanged in this plan. The 30 s clear is still the UI's `Handler`, which dies if Android kills the process. Record that limitation in the report; the engine-owned clear belongs to the later automation plan.
 7. **Settings completion:** all rows now either work or are clearly labeled placeholders (magic-link senders, Gmail password and permission rows remain placeholders and say so in the row subtitle: "not connected yet").
 
 ### Acceptance
@@ -283,7 +285,7 @@ Branch `phase-5-unlock-settings`.
 
 ## 8. Final verification (reviewer's checklist for the whole plan)
 
-Run on the merged result. Each item is a command or an observation; paste results in `PROGRESS.md`.
+Run on the merged result. Each item is a command or an observation; put the results in the report.
 
 ```
 ./gradlew testDebugUnitTest installDebug
@@ -297,17 +299,9 @@ git status --short | grep -E "\\.kdbx|\\.jks|\\.env" || echo "no secrets staged"
 
 Observations: the unlock, edit, sync and TOTP acceptance lists above all hold on the Pixel 7 Pro as well as the test phone (Android 16 behavior can differ: notification and biometric details). Reviewer reads the phase reports and compares each against its acceptance list, spot-checks the planner against its table, and reads the engine calls against the signatures in this document. Anything not met is recorded in the report as a deviation with a reason.
 
-## 9. `docs/PROGRESS.md` report template
+## 9. Reports
 
-```
-## Phase N: <name>  (branch, commit hash, date)
-Done: <tasks completed, one line each>
-Deviations from the plan: <what differs and why, or "none">
-Decisions taken that the plan did not cover: <each with reasoning>
-Verification: <commands run, with output summaries; acceptance checklist with pass/fail per item>
-Open issues / risks: <list>
-Owner actions needed: <list>
-```
+Every task session writes `docs/reports/<slug>.md` using the template in `docs/WORKFLOW.md`. The reviewer maintains `docs/PROGRESS.md`.
 
 ## 10. Explicitly out of scope
 

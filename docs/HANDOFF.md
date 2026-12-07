@@ -50,7 +50,7 @@ The first plan was to graft the new UI into the KeePassDX fork. Steps 1 and 2 of
 
 ## Working with other agents
 
-Several agent sessions may work on this repo at once. `AGENTS.md` and `docs/CREW.md` define the protocol: each agent picks a name from a shared list, signs commits with it, keeps notes in `docs/crew/<Name>.md`, claims tasks, works on `crew/<Name>/...` branches and asks questions in `docs/QNA.md`.
+Work is split into task cards (`docs/tasks/`), each carried out by a fresh session that hands back a zip; the owner pushes it and the reviewer merges. `AGENTS.md` and `docs/WORKFLOW.md` define the protocol.
 
 ## The detailed plan
 

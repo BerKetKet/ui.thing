@@ -4,7 +4,7 @@ package rx.beta.blocker.importer
 class JsonParseException : Exception("invalid JSON")
 
 /**
- * Small strict JSON reader, so the Aegis import needs no new dependency (see Q-Rediet-2).
+ * Small strict JSON reader, so the Aegis import needs no new dependency (decision D15).
  * Returns Map<String, Any?>, List<Any?>, String, Long, Double, Boolean or null.
  * Rejects trailing garbage, raw control characters in strings, nesting deeper than [MAX_DEPTH]
  * and number literals longer than [MAX_NUMBER_CHARS]. Linear in the input size: no backtracking,

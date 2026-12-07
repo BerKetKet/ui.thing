@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * Exhaustive safety sweep over every input combination of [SyncPlanner.plan].
- * Written by Selam (crew/Selam/sync-planner), ported by the reviewer onto Rediet's planner.
+ * Originally written against an earlier duplicate planner; ported to the merged one.
  */
 class SyncPlannerSweepTest {
 
