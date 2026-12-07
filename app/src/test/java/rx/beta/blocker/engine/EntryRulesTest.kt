@@ -101,6 +101,31 @@ class EntryRulesTest {
         assertEquals(TotpInput.KeepExisting, classifyTotpInput(key, key.lowercase().chunked(4).joinToString(" ")))
     }
 
+    @Test fun trailingPaddingIsIgnoredWhenComparingWithTheCurrentSecret() {
+        assertEquals(TotpInput.KeepExisting, classifyTotpInput("$key====", key))
+        assertEquals(TotpInput.KeepExisting, classifyTotpInput(key, "$key===="))
+        assertEquals(TotpInput.KeepExisting, classifyTotpInput("my== ==== ", "MY"))
+        assertEquals(TotpInput.KeepExisting, classifyTotpInput("MY", "my======"))
+    }
+
+    @Test fun aRealDifferenceIsStillANewSecret() {
+        val changed = key.dropLast(1) + "A"
+        assertEquals(TotpInput.Base32(changed), classifyTotpInput(changed, key))
+        assertEquals(TotpInput.Base32(changed), classifyTotpInput("$changed====", key))
+        // One whole character fewer or more, with a still-possible length.
+        assertEquals(TotpInput.Base32("MFRGG"), classifyTotpInput("MFRGG===", "MFRG"))
+        assertEquals(TotpInput.Base32("MFRG"), classifyTotpInput("MFRG", "MFRGG"))
+    }
+
+    @Test fun paddingInTheMiddleIsNotIgnored() {
+        assertTrue(classifyTotpInput("MF=RG", "MFRG") is TotpInput.Invalid)
+    }
+
+    @Test fun paddingAloneNeverMatches() {
+        assertTrue(classifyTotpInput("====", "") is TotpInput.Invalid)
+        assertTrue(classifyTotpInput("====", "==") is TotpInput.Invalid)
+    }
+
     @Test fun keepExistingComesBeforeValidation() {
         // Whatever the vault already holds is left alone, even if we would not accept it as new.
         assertEquals(TotpInput.KeepExisting, classifyTotpInput("abc", "ABC"))
@@ -140,9 +165,9 @@ class EntryRulesTest {
 
     @Test fun reasonsNeverQuoteTheInput() {
         // No word in these inputs occurs in a normal sentence, so any 4-character overlap is a leak.
-        val inputs = listOf("${key}1", "${key}A", "QZ7X!KW4J9", "OTPAUTH://totp/x?secret=$key")
+        val inputs = listOf("${key}1", "${key}A", "${key}A====", "QZ7X!KW4J9", "OTPAUTH://totp/x?secret=$key")
         for (input in inputs) {
-            val result = classifyTotpInput(input, "MFRGGZDF") as TotpInput.Invalid
+            val result = classifyTotpInput(input, key) as TotpInput.Invalid
             val sensitive = if (key in input) key else input
             for (piece in sensitive.windowed(4)) {
                 assertFalse(result.reason.contains(piece, ignoreCase = true))

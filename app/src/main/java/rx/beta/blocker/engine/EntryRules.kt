@@ -78,13 +78,18 @@ private val BASE32_CHARS = Regex("[A-Za-z2-7]+")
 private val VALID_BASE32_REMAINDERS = setOf(0, 2, 4, 5, 7)
 
 /**
- * Phase 4 task 2, in the plan's order: blank, unchanged, URI, base32.
+ * Phase 4 task 2, in the plan's order: blank, unchanged, URI, base32. "Unchanged" ignores
+ * spaces, case and trailing `=` padding (D18).
  *
  * @param currentBase32 the entry's current secret, or null if it has no TOTP.
  */
 fun classifyTotpInput(raw: String, currentBase32: String? = null): TotpInput {
     if (raw.isBlank()) return TotpInput.Clear
-    if (currentBase32 != null && compact(raw) == compact(currentBase32)) return TotpInput.KeepExisting
+    val typed = comparable(raw)
+    // A lone "=" is not "the same as" an empty secret, hence the emptiness check.
+    if (currentBase32 != null && typed.isNotEmpty() && typed == comparable(currentBase32)) {
+        return TotpInput.KeepExisting
+    }
 
     // Case-sensitive on purpose: so is the engine's REGEX_OTP_AUTH (OtpEntryFields.kt).
     val trimmed = raw.trim()
@@ -101,4 +106,5 @@ fun classifyTotpInput(raw: String, currentBase32: String? = null): TotpInput {
     }
 }
 
-private fun compact(s: String) = s.filterNot { it.isWhitespace() }.uppercase(Locale.ROOT)
+private fun comparable(s: String) =
+    s.filterNot { it.isWhitespace() }.trimEnd('=').uppercase(Locale.ROOT)

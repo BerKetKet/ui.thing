@@ -2,8 +2,6 @@ package rx.beta.blocker.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
-import org.junit.Ignore
 import org.junit.Test
 import java.security.SecureRandom
 
@@ -60,7 +58,7 @@ class PasswordsReviewTest {
     }
 
     @Test fun everyRequestedLengthIsHonoured() {
-        for (len in 3..300) assertEquals(len, generatePassword(len).length)
+        for (len in 3..256) assertEquals(len, generatePassword(len).length)
     }
 
     @Test fun everyLowerUpperAndDigitIsReachableForItsGuaranteedSlot() {
@@ -130,16 +128,33 @@ class PasswordsReviewTest {
         }
     }
 
-    // Bug: see docs/reports/review-pure-code.md, finding P1.
-    @Ignore("BUG: generatePassword has no upper length bound; Int.MAX_VALUE throws OutOfMemoryError (an Error, not an Exception)")
-    @Test fun hugeLengthFailsCleanlyOrIsClampedInsteadOfOutOfMemory() {
-        try {
-            val p = generatePassword(Int.MAX_VALUE)
-            assertTrue("returned ${p.length} characters", p.length <= 1 shl 16)
-        } catch (e: IllegalArgumentException) {
-            // acceptable: rejected up front
-        } catch (e: OutOfMemoryError) {
-            fail("OutOfMemoryError for length Int.MAX_VALUE")
+    // Was finding P1 in docs/reports/review-pure-code.md; D17 rules that the length is clamped.
+    @Test(timeout = 5_000) fun hugeLengthFailsCleanlyOrIsClampedInsteadOfOutOfMemory() {
+        assertEquals(256, generatePassword(Int.MAX_VALUE).length)
+    }
+
+    @Test fun theLengthCeilingIsExactly256() {
+        assertEquals(256, MAX_GENERATED_PASSWORD_LENGTH)
+        for (len in listOf(256, 257, 65_536)) {
+            assertEquals("length $len", 256, generatePassword(len).length)
         }
+    }
+
+    @Test fun useThenWipeZeroesTheArrayAndReturnsTheResult() {
+        val chars = generatePasswordChars(12, SecureRandom())
+        assertTrue(hasAllClasses(String(chars)))
+        val copy = chars.useThenWipe { String(it) }
+        assertEquals(12, copy.length)
+        assertTrue(hasAllClasses(copy))
+        assertTrue(chars.all { it == '\u0000' })
+    }
+
+    @Test fun useThenWipeZeroesTheArrayWhenTheBlockThrows() {
+        val chars = charArrayOf('a', 'B', '2')
+        try {
+            chars.useThenWipe<Unit> { throw IllegalStateException() }
+        } catch (expected: IllegalStateException) {
+        }
+        assertTrue(chars.all { it == '\u0000' })
     }
 }
