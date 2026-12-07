@@ -51,7 +51,7 @@ class AegisImportTest {
             entry(secret = "not*base32!"),
             entry(secret = ""),
             entry(algo = "MD5"),
-            entry(digits = "4"),
+            entry(digits = "3"),
             entry(digits = "12"),
             entry(period = "0"),
             entry(issuer = "", name = ""),
@@ -176,5 +176,58 @@ class AegisImportTest {
         }
         val second = AegisImportPlanner.plan(accounts, existing)
         assertEquals(0, second.created); assertEquals(0, second.matched); assertEquals(3, second.skipped)
+    }
+
+    // Size cap and input guards
+
+    private fun padded(totalChars: Int): String {
+        val head = export(entry())
+        // Whitespace padding keeps it valid JSON, so only the size can cause the rejection.
+        return head + " ".repeat(totalChars - head.length)
+    }
+
+    @Test fun acceptsAFileExactlyAtTheLimit() {
+        assertTrue(AegisImport.parse(padded(AegisImport.MAX_IMPORT_BYTES)) is AegisParseResult.Ok)
+    }
+
+    @Test fun rejectsAStringOverTheLimitBeforeParsing() {
+        assertEquals(
+            AegisParseResult.Rejected(AegisRejection.TOO_LARGE),
+            AegisImport.parse(padded(AegisImport.MAX_IMPORT_BYTES + 1)),
+        )
+    }
+
+    @Test fun rejectsBytesOverTheLimit() {
+        val bytes = padded(AegisImport.MAX_IMPORT_BYTES + 1).toByteArray(Charsets.UTF_8)
+        assertEquals(AegisParseResult.Rejected(AegisRejection.TOO_LARGE), AegisImport.parse(bytes))
+    }
+
+    @Test fun byteLimitCountsBytesNotCharacters() {
+        // Two-byte characters: half the limit in characters is the whole limit in bytes, plus one.
+        val bytes = ByteArray(AegisImport.MAX_IMPORT_BYTES + 1) { 0x20 }
+        assertEquals(AegisParseResult.Rejected(AegisRejection.TOO_LARGE), AegisImport.parse(bytes))
+        assertTrue(AegisImport.parse(export(entry()).toByteArray(Charsets.UTF_8)) is AegisParseResult.Ok)
+    }
+
+    @Test fun streamIsReadOnlyUpToLimitPlusOneByte() {
+        var served = 0L
+        val endless = object : java.io.InputStream() {
+            override fun read(): Int { served++; return 0x20 }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                java.util.Arrays.fill(b, off, off + len, 0x20.toByte()); served += len; return len
+            }
+        }
+        assertEquals(AegisParseResult.Rejected(AegisRejection.TOO_LARGE), AegisImport.parseStream(endless))
+        assertEquals((AegisImport.MAX_IMPORT_BYTES + 1).toLong(), served)
+    }
+
+    @Test fun streamParsesANormalFile() {
+        val r = AegisImport.parseStream(export(entry()).byteInputStream())
+        assertEquals(1, (r as AegisParseResult.Ok).accounts.size)
+    }
+
+    @Test fun toleratesAByteOrderMark() {
+        assertTrue(AegisImport.parse("\uFEFF" + export(entry())) is AegisParseResult.Ok)
+        assertTrue(AegisImport.parse(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + export(entry()).toByteArray()) is AegisParseResult.Ok)
     }
 }
