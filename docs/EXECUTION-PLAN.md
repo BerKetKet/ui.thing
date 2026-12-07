@@ -114,7 +114,7 @@ Goal: open a real `.kdbx` with a password and see its real entries in the UI. No
    - `EntrySummary(id = entry.nodeId.id.toString(), title, username, group)`; group per D4. Entry ids are UUIDs (`NodeIdUUID`). Sort by title case-insensitively.
    - `EntryDetail` from `database.getEntryInfoById(entryId, raw = false)`: title, username, `String(password)`, url, notes, group per D4. `totpSecret`: leave `""` in phase 1; phase 4 fills it.
 5. **`engine/KdbxVaultRepository.kt`.** Implements every member of `VaultRepository`. In phase 1: `entries` is a `StateFlow` rebuilt after unlock and after `lock()` (empty list); `entry(id)` emits the detail or `null`; `save`, `delete` throw `UnsupportedOperationException` for now (phase 3 implements them); `totp(id)` returns `emptyFlow()`; `generatePassword` delegates to the already merged `engine/Passwords.kt` (D8); `syncState` is a constant `SyncState.Offline("Not connected")`; `incoming` is `emptyFlow()`; `lock()` calls the engine.
-6. **`vault.ui/AppGate.kt` and `UnlockScreen.kt`.** New UI, following `UI-SPEC.md` rules.
+6. **`vault.ui/AppGate.kt` and `UnlockScreen.kt`.** NOTE: `vault/ui/AppGate.kt` (with `AppGates.reduce`) and `LockPolicy.kt` are already merged and tested (see `docs/reports/app-gate.md`); the sketch below is superseded: use them, build only `UnlockScreen.kt` and the wiring. New UI, following `UI-SPEC.md` rules.
    ```kotlin
    sealed interface AppGate {
        data object Ready : AppGate

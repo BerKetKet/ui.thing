@@ -40,6 +40,10 @@ git push -u origin task/<slug>
 
 Then tell the reviewer the branch name. If `git status` shows a modified file the card did not list, say so: that is a scope violation.
 
+## Local sessions (on the owner's computer)
+
+A session that runs on the owner's own machine (for example Claude Code in this repo, with the Android SDK, Gradle and adb) is the exception to "never push": it works on `task/<slug>` branched from `de-google`, commits often, and pushes that branch with the owner's own git credentials. It still never pushes to `de-google` or `main`, still writes `docs/reports/<slug>.md`, still stays inside its card's scope, and the reviewer merges. Because it can build, its report must include the real `./gradlew` output summary, and steps that need the owner (a vault file, a tap on the phone) are marked **[OWNER]**: ask and wait.
+
 ## Rules for task sessions
 
 - **Scope.** Touch only the files your card lists. A file that already exists and is not listed as yours stays untouched; describe the change you needed in the report instead.
