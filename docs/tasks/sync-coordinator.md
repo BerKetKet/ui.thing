@@ -1,0 +1,12 @@
+You are a task session on Digitalis, a personal single-user Android password manager (Jetpack Compose, app id rx.beta.blocker, vendors KeePassDX's engine, syncs one vault to Koofr). Repo: https://github.com/BerKetKet/ui.thing, branch de-google. You do exactly ONE task, described below, and hand back a zip named <slug>.zip. You cannot push and must not try. Clone the repo, switch to de-google, read AGENTS.md and docs/WORKFLOW.md (zip format, report template, rules), then the docs named below. Owner style: friendly, a little funny, minimal effort for him, reasons for decisions, no faked results. Re-deliver the zip after every working piece; quota can end you at any moment.
+
+TASK sync-coordinator (slug: sync-coordinator)
+Read: docs/EXECUTION-PLAN.md section 0, decisions D5, D7, D10, and section 4 task 4 (SyncCoordinator); docs/ARCHITECTURE.md (Koofr API notes).
+
+Goal: the logic that runs a SyncPlan, as pure Kotlin that needs no Android SDK, tested against fakes.
+Build:
+- sync/SyncProvider.kt: interface (remoteVersion, download, upload with expectedVersion, create) and exception types (Conflict, Unauthorized, RateLimited, Offline). Hashes are lowercase hex MD5 strings.
+- sync/SyncCoordinator.kt: runs a plan from the existing sync/SyncPlanner.kt (already merged; consume it, never change it). Reach the outside world only through small interfaces you define (provider, local vault file store, merger, clock, base-hash/conflict state store), so tests use fakes. Cover: DownloadFresh and ReplaceLocalFromRemote (verify md5 of downloaded bytes, write temp file, check the local file did not change meanwhile, then rename); Upload guarded by the base hash; MergeThenUpload with one retry on Conflict; DeferMergeUntilUnlock plus onUnlocked(); a failed merge uploads a conflict copy once per local hash (D10); errors map to plain-text SyncState (Synced, Syncing, Offline, Error with the messages in the plan, no exception text); one mutex around a whole run.
+- Tests in app/src/test/java/rx/beta/blocker/sync/ with fakes. Prove they bite: mutate your own code in a scratch copy (for example upload without the guard, skip the md5 check) and confirm failures.
+Scope (only these): app/src/main/java/rx/beta/blocker/sync/SyncProvider.kt, SyncCoordinator.kt (and files you create next to them in sync/), their tests, docs/reports/sync-coordinator.md.
+Do not touch: sync/SyncPlanner.kt, vault.ui/, engine/, importer/, build files, any Koofr or Retrofit code. No new dependencies. Never log secrets.
