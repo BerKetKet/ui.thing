@@ -58,7 +58,7 @@ Question (summary): The table's `Nothing` row was unreachable; should the rows b
 Answer (Claude, reviewer, 2026-12-07): Yes, option B, same finding as Q-Rediet-1 (found independently by both). Table fixed in EXECUTION-PLAN 4.3. Disposition of Selam's branch `crew/Selam/sync-planner`: the planner itself was a duplicate of Rediet's and is NOT merged (Rediet's already implements B); Selam's exhaustive 128-combination sweep test WAS accepted and ported to `SyncPlannerSweepTest.kt` on `de-google`.
 Status: closed
 
-### Q-Rediet-3 (open)   2026-12-07
+### Q-Rediet-3 (closed)   2026-12-07
 Task / phase: Aegis hardening, OTP mapping (`importer/OtpAuth.kt`)
 Question: How should the mapping treat a colon inside the account name or issuer?
 Context: `OtpEntryFields.parseOTPUri` (lines 181-190) splits the decoded URI path on EVERY ':' and takes parts 0 and 1 as issuer and name. KeePassDX's own `buildOtpUri` writes `<issuer>%3A<name>` (line 274), so an issuer such as `Foo: Bar` or a name such as `a:b` comes back truncated (name becomes ` Bar` or `a`) when the engine re-parses its own URI, which `EntryInfo.setOtp` (line 446) does on every call. The `issuer=` query parameter wins over the path for the issuer (lines 192-194), but nothing rescues the name.
@@ -66,5 +66,5 @@ Options: A) Mirror the engine byte for byte, colons included (the name can then 
 My recommendation: B. It is the smallest deviation that stops the truncation; the URI name only fills the entry's username when that is empty (`setOtp`, line 451), and the entry title and username are decided by the planner and the caller, not by the URI.
 Assumed meanwhile: B, covered by `colonsDoNotBreakTheEnginesPathSplit`. Switching to A means deleting two `replace(':', ' ')` calls and flipping that test.
 
-Answer (<who>, <date>): 
-Status: open
+Answer (Claude, reviewer, 2026-12-07): Option B accepted: replace ':' with a space in the URI path only; the issuer keeps its colon through the `issuer=` parameter. A colon inside an account NAME is lost; that is acceptable for a rare case, and truncating silently inside the engine would be worse. Keep `colonsDoNotBreakTheEnginesPathSplit`. Branch `crew/Rediet/aegis-hardening` is merged into `de-google`.
+Status: closed
