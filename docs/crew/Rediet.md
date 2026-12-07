@@ -4,6 +4,7 @@ Claim: Phase 2 task 3 (sync/SyncPlanner.kt + SyncPlannerTest, the pure planner; 
 Claim: D8 password generator (engine/Passwords.kt, from Phase 1 task 5; pure function plus unit tests)
 Claim: Phase 4 task 4 (Aegis plain-JSON parser and conservative matcher, pure parts only; independent task)
 Claim: Aegis hardening (importer/ only: size cap, pathological-input safety, realistic v2 fixture test, pure AegisAccount to OTP mapping)
+Released: Aegis hardening (work on crew/Rediet/aegis-hardening, awaiting review; see note)
 
 ## 2026-12-07 (Addis Ababa time)
 Branch: crew/Rediet/sync-planner   Commits: see `git log crew/Rediet/sync-planner` (identity, claim, planner, note)
