@@ -39,7 +39,8 @@ object EntryMapper {
 
     /** The entry with [id] as [EntryDetail], or null when unknown or the vault is closed. */
     fun detail(database: DatabaseInfo, id: String): EntryDetail? {
-        val entryInfo = database.getEntryInfoById(NodeIdUUID(UUID.fromString(id)), raw = false)
+        val uuid = try { UUID.fromString(id) } catch (e: IllegalArgumentException) { return null }
+        val entryInfo = database.getEntryInfoById(NodeIdUUID(uuid), raw = false)
             ?: return null
         val entry = findEntry(database, id) ?: return null
         val root = database.rootGroup ?: return null
@@ -76,7 +77,6 @@ object EntryMapper {
 
     /** Path of group titles below the root for the entry's parent group. */
     private fun pathBelowRootOf(database: DatabaseInfo, entry: Entry): List<String> {
-        val root = database.rootGroup ?: return emptyList()
         val path = mutableListOf<String>()
         var group = entry.parent
         while (group != null) {

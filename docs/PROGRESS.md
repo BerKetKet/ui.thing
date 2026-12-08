@@ -11,6 +11,7 @@ Ledger of what is merged into `de-google`, kept by the reviewer. Task reports li
 | Password generator | `engine/Passwords.kt` | Merged, D17 done. |
 | Aegis parse, plan, OTP mapping | `importer/`, report `pure-logic-foundations.md` | Merged, review fixes done (D14 ext., D16, strictness, speed, `OtpPresence`). Picker, Settings row and engine apply step still open. Callers must use `ExistingEntry.fromFieldNames(...)`. |
 | Adversarial review | 7 `*ReviewTest` files, report `review-pure-code.md` | Merged. All bug tests now active and passing. |
-| Phase 1: unlock and read-only vault (engine glue, UnlockScreen, MainActivity) | task card `phase-1-unlock` | Next. Needs the Android SDK: run as a local Claude Code session. |
+| Phase 1: `UnlockScreen.kt`, `LimitsProvider.kt`, `VaultEngine.kt`, `EntryMapper.kt` | `vault/ui/`, `engine/`, reports `unlock-screen.md`, `phase-1-engine.md` | Merged, reviewed against the engine source, NOT yet compiled. |
+| Phase 1: `KdbxVaultRepository`, `MainActivity` wiring, build, device test | n/a | Next. |
 | Phases 2 to 5 | n/a | Not started. |
 

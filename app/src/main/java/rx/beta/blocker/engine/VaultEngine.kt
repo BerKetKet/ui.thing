@@ -2,6 +2,8 @@ package rx.beta.blocker.engine
 
 import com.kunzisoft.keepass.database.crypto.kdf.Limits
 import com.kunzisoft.keepass.database.element.MasterCredential
+import com.kunzisoft.keepass.database.exception.InvalidCredentialsDatabaseException
+import com.kunzisoft.keepass.database.exception.NoMemoryDatabaseException
 import com.kunzisoft.keepass.model.DatabaseInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -64,7 +66,7 @@ class VaultEngine(
             } catch (e: InvalidCredentialsDatabaseException) {
                 database.clearAndClose(binaryDir)
                 UnlockResult.WrongPassword
-            } catch (e: com.kunzisoft.keepass.database.exception.NoMemoryDatabaseException) {
+            } catch (e: NoMemoryDatabaseException) {
                 database.clearAndClose(binaryDir)
                 UnlockResult.Failed("Not enough memory to open the vault")
             } catch (e: OutOfMemoryError) {
