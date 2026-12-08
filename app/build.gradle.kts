@@ -60,5 +60,9 @@ dependencies {
   // Engine vendored from KeePassDX (KDBX, merge, TOTP, native crypto)
   implementation(project(":database"))
 
+  // Koofr sync (Phase 2). Retrofit 3.0.0 keeps the retrofit2.* package names and brings OkHttp 4.12.
+  implementation(libs.retrofit)
+  implementation(libs.retrofit.converter.gson)
+
   testImplementation(libs.junit)
 }
