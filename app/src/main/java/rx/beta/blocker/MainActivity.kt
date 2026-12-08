@@ -278,12 +278,9 @@ class MainActivity : ComponentActivity() {
                     error = g.error,
                     onConnect = ::onConnect,
                 )
-                is AppGate.Working, is AppGate.Error -> GateText(
-                    text = when (g) {
-                        is AppGate.Working -> g.message
-                        is AppGate.Error -> g.message
-                        else -> ""
-                    },
+                is AppGate.Working -> vault.ui.OrigamiWaiting()
+                is AppGate.Error -> GateText(
+                    text = g.message,
                 )
             }
         }
