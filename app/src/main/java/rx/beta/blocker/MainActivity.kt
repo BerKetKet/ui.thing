@@ -29,6 +29,8 @@ import rx.beta.blocker.engine.KdbxVaultRepository
 import rx.beta.blocker.engine.VaultEngine
 import rx.beta.blocker.engine.databaseLimits
 import rx.beta.blocker.koofr.KoofrCredentialStore
+import rx.beta.blocker.koofr.KoofrLoginResult
+import rx.beta.blocker.koofr.koofrLogin
 import rx.beta.blocker.sync.EngineVaultMerger
 import rx.beta.blocker.sync.FileLocalVaultStore
 import rx.beta.blocker.sync.PrefsSyncStateStore
@@ -38,6 +40,7 @@ import vault.ui.AppEvent
 import vault.ui.AppGate
 import vault.ui.AppGates
 import vault.ui.FakeVaultRepository
+import vault.ui.KoofrLoginPanel
 import vault.ui.PermissionStatusRow
 import vault.ui.SettingsCallbacks
 import vault.ui.SettingsUiState
@@ -50,6 +53,13 @@ import java.io.File
 
 /** Debug switch (plan task 7): true keeps the fake-data path for UI work without a vault. */
 private const val USE_FAKE = false
+
+/**
+ * The one error text that means "Koofr rejected the stored app password". The coordinator
+ * reports it after a failed sync (its own copy of the same literal; the string lives in
+ * three files and must stay identical), and this activity turns it into a session expiry.
+ */
+private const val WRONG_KOOFR_PASSWORD = "Wrong Koofr password"
 
 class MainActivity : ComponentActivity() {
 
@@ -66,7 +76,7 @@ class MainActivity : ComponentActivity() {
         VaultEngine(vaultFile, vaultTempFile, binaryDir, applicationContext.databaseLimits())
     }
 
-    // --- Phase 2 wiring: credentials, sync parts, controller. No new UI (card 2C builds it). ---
+    // --- Phase 2 wiring: credentials, sync parts, controller. ---
 
     /**
      * minSdk is 23, which is Build.VERSION_CODES.M, so the @RequiresApi(M) guard on the
@@ -75,43 +85,49 @@ class MainActivity : ComponentActivity() {
     private val credentialStore by lazy { KoofrCredentialStore(applicationContext) }
 
     /**
-     * True when a Koofr app password is stored. The login UI arrives in card 2C; until then
-     * nothing can store credentials, so this is false on any device today and the whole sync
-     * layer below stays unbuilt (the app behaves exactly as before this card).
+     * True when a Koofr app password is stored. A function, not a lazy value (card 2C): it
+     * is re-read after a login saves credentials and after "Change Koofr app password"
+     * clears them.
      */
-    private val hasStoredCredentials by lazy { credentialStore.load() != null }
+    private fun hasStoredCredentials(): Boolean = credentialStore.load() != null
+
+    /** The base/conflict hash prefs, kept so the reset path can call [PrefsSyncStateStore.clearBase]. */
+    private val syncStateStore by lazy { PrefsSyncStateStore(getSharedPreferences("sync_state", MODE_PRIVATE)) }
 
     /**
-     * Built only when credentials exist, so no provider is ever created without them. Held in
-     * the composition root, outside recomposition. D20: the remote path inside is
-     * DefaultDatabase.PATH (the test file), never the real vault.
+     * Built ALWAYS (card 2C), not only when credentials exist: the login flow and the
+     * reset flow both need a controller that is already standing, and `canSync` (wired to
+     * the store inside the coordinator) keeps a run without stored credentials from doing
+     * anything at all. Held in the composition root, outside recomposition. D20: the
+     * remote path inside is DefaultDatabase.PATH (the test file), never the real vault.
      */
     private val syncController by lazy {
-        if (hasStoredCredentials) {
-            SyncController(
-                credentialStore = credentialStore,
-                local = FileLocalVaultStore(vaultFile, vaultTempFile),
-                merger = EngineVaultMerger(engine),
-                clock = SystemSyncClock(),
-                syncStateStore = PrefsSyncStateStore(
-                    getSharedPreferences("sync_state", MODE_PRIVATE)
-                ),
-            )
-        } else {
-            null
-        }
+        SyncController(
+            credentialStore = credentialStore,
+            local = FileLocalVaultStore(vaultFile, vaultTempFile),
+            merger = EngineVaultMerger(engine),
+            clock = SystemSyncClock(),
+            syncStateStore = syncStateStore,
+        )
     }
 
     /**
-     * Phase 2 task 7: syncState is the coordinator's real state when the sync layer is
-     * built, and the Phase 1 "Local only" flow otherwise (its default parameter).
+     * What the repository (and Settings) shows as the sync status. Card 2C: while no
+     * credentials are stored it stays "Not connected"; with credentials it follows the
+     * coordinator's real [SyncState] (the collector below), so no status is ever
+     * hardcoded here.
+     */
+    private val syncStatus = MutableStateFlow<SyncState>(SyncState.Offline("Not connected"))
+
+    /**
+     * Phase 2 task 7: syncState is the coordinator's real state while credentials exist,
+     * and "Not connected" while none are stored.
      */
     private val repository by lazy {
         KdbxVaultRepository(
             engine = engine,
             scope = lifecycleScope,
-            syncState = syncController?.coordinator?.state
-                ?: MutableStateFlow<SyncState>(SyncState.Offline("Local only")),
+            syncState = syncStatus,
         )
     }
 
@@ -129,26 +145,50 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
 
+        // The single startup decision (card 2C item 4): a local vault means Locked (unlock
+        // works offline); credentials without a local vault mean Working plus an
+        // auto-restore; neither means NeedsLogin (the login panel; D13, D7).
         if (USE_FAKE) {
             gate.value = AppGate.Ready
-        } else if (!vaultFile.exists()) {
-            // No local vault yet. With stored credentials the first sync can restore it
-            // (planner row DownloadFresh); without them this stays a dead end until card 2C.
-            gate.value = if (hasStoredCredentials) {
-                AppGate.Locked()
-            } else {
-                AppGate.Error("No vault file on this device.")
-            }
         } else {
             gate.value = AppGates.initial(
-                hasLocalVault = true,
-                hasCredentials = hasStoredCredentials,
+                hasLocalVault = vaultFile.exists(),
+                hasCredentials = hasStoredCredentials(),
             )
         }
 
+        // Sync status follows the coordinator while credentials exist (card 2C item 2).
+        lifecycleScope.launch {
+            syncController.coordinator.state.collect { state ->
+                if (hasStoredCredentials()) syncStatus.value = state
+                // While the gate holds a closed or restoring vault, a rejected stored
+                // app password is a session expiry (D19, card 2C item 5). While Ready the
+                // status text alone reports it; the reducer ignores the event there anyway,
+                // but the condition keeps the intent readable.
+                if (state is SyncState.Error && state.text == WRONG_KOOFR_PASSWORD) {
+                    val current = gate.value
+                    if (current is AppGate.Locked || current is AppGate.Working) {
+                        dispatch(AppEvent.SessionExpired(state.text))
+                    }
+                }
+            }
+        }
+
         // Sync trigger: app start (plan section 4 task 4). While locked the planner only
-        // picks restore-style plans, so this is safe before any unlock.
-        syncController?.onAppStart()
+        // picks restore-style plans, so this is safe before any unlock. On the first-run
+        // path (credentials, no local file) the run IS the restore: join it and settle the
+        // gate from what it left on disk (card 2C items 3 and 4).
+        val startSync = syncController.onAppStart()
+        if (!USE_FAKE && gate.value is AppGate.Working) {
+            lifecycleScope.launch {
+                startSync.join()
+                if (vaultFile.exists()) {
+                    dispatch(AppEvent.RestoreDone)
+                } else {
+                    dispatch(AppEvent.RestoreFailed(AppGateSync.restoreFailedMessage()))
+                }
+            }
+        }
 
         // The lock button in VaultRoot goes through the repository; the gate must follow.
         lifecycleScope.launch {
@@ -159,7 +199,7 @@ class MainActivity : ComponentActivity() {
             var settingsState by remember {
                 mutableStateOf(
                     SettingsUiState(
-                        koofrStatus = "Connected (last sync 2m ago)",
+                        koofrStatus = "Not connected",
                         magicLinkSenders = listOf(
                             "auth@northwind.test",
                             "noreply@cedarcloud.test",
@@ -179,7 +219,11 @@ class MainActivity : ComponentActivity() {
             val settingsCallbacks = remember {
                 SettingsCallbacks(
                     onKoofrAction = {
-                        settingsState = settingsState.copy(koofrStatus = "Sync requested")
+                        // Card 2C item 7: the Settings "Sync" button triggers a sync now.
+                        syncController.syncNow()
+                    },
+                    onKoofrResetPassword = {
+                        onKoofrResetPassword()
                     },
                     onAddMagicLinkSender = { sender ->
                         if (sender !in settingsState.magicLinkSenders) {
@@ -206,6 +250,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val currentGate by gate.collectAsState()
+            val liveSyncStatus by syncStatus.collectAsState()
 
             when (val g = currentGate) {
                 is AppGate.Locked, AppGate.Unlocking -> UnlockScreen(
@@ -214,7 +259,9 @@ class MainActivity : ComponentActivity() {
                 )
                 AppGate.Ready -> VaultRoot(
                     repository = if (USE_FAKE) fakeRepository else repository,
-                    settingsState = settingsState,
+                    // Card 2C item 2: the Settings Koofr status is the real SyncState text,
+                    // never a hardcoded string.
+                    settingsState = settingsState.copy(koofrStatus = liveSyncStatus.text),
                     settingsCallbacks = settingsCallbacks,
                     onCopyText = { label, value -> vaultClipboard.copySensitive(label, value) },
                     onOpenLink = {
@@ -225,12 +272,15 @@ class MainActivity : ComponentActivity() {
                         // External host performs autofill.
                     },
                 )
-                is AppGate.NeedsLogin, is AppGate.Working, is AppGate.Error -> GateText(
+                is AppGate.NeedsLogin -> KoofrLoginPanel(
+                    error = g.error,
+                    onConnect = ::onConnect,
+                )
+                is AppGate.Working, is AppGate.Error -> GateText(
                     text = when (g) {
-                        is AppGate.NeedsLogin -> g.error ?: "Koofr login needed."
                         is AppGate.Working -> g.message
                         is AppGate.Error -> g.message
-                        is AppGate.Locked, AppGate.Unlocking, AppGate.Ready -> ""
+                        else -> ""
                     },
                 )
             }
@@ -240,12 +290,66 @@ class MainActivity : ComponentActivity() {
     /** Sync trigger: the app returned to the foreground (onStart, plan section 4 task 4). */
     override fun onStart() {
         super.onStart()
-        syncController?.onForeground()
+        syncController.onForeground()
     }
 
     /** Apply an [AppEvent] through the merged reducer; the only writer of the gate. */
     private fun dispatch(event: AppEvent) {
         gate.value = AppGates.reduce(gate.value, event)
+    }
+
+    /**
+     * First-run login from [KoofrLoginPanel]'s password copy (card 2C item 3): submit,
+     * check the app password against Koofr, store it, run ONE restore sync and join it,
+     * then settle the gate from the disk. No retry loops (Koofr rate limits failed
+     * attempts). The activity owns the array and zeroes it in a finally.
+     */
+    private fun onConnect(password: CharArray) {
+        dispatch(AppEvent.LoginSubmitted)
+        lifecycleScope.launch {
+            // koofrLogin and the store take a String (fork parity, documented in
+            // ARCHITECTURE.md as the UI-boundary limitation); this is the one copy made.
+            val appPassword = String(password)
+            try {
+                val result = koofrLogin(appPassword)
+                when (result) {
+                    is KoofrLoginResult.Success -> {
+                        credentialStore.save(appPassword, result.mountId)
+                        // Working (restoring) came from LoginSubmitted above. One sync,
+                        // joined, then the gate settles from the disk.
+                        syncController.onLoggedIn().join()
+                        if (vaultFile.exists()) {
+                            dispatch(AppEvent.RestoreDone)
+                        } else {
+                            dispatch(AppEvent.RestoreFailed(AppGateSync.restoreFailedMessage()))
+                        }
+                    }
+                    KoofrLoginResult.Unauthorized,
+                    KoofrLoginResult.RateLimited,
+                    KoofrLoginResult.Offline,
+                    -> AppGateSync.loginEvent(result)?.let { dispatch(it) }
+                }
+            } finally {
+                password.fill('\u0000')
+            }
+        }
+    }
+
+    /**
+     * "Change Koofr app password" (card 2C item 6), confirmed in Settings. Locks the
+     * engine and wipes the entry list first (the app-gate obligation for CredentialsReset
+     * from Ready), then clears the stored credentials and the sync base, drops any pending
+     * debounced sync, and dispatches [AppEvent.CredentialsReset] (the gate goes to
+     * NeedsLogin). The local vault file is NOT deleted: unlocking still works offline, and
+     * after the new password is entered the login flow above re-plans from a cleared base.
+     */
+    private fun onKoofrResetPassword() {
+        repository.lock()
+        credentialStore.clear()
+        syncStateStore.clearBase()
+        syncController.cancelPending()
+        syncStatus.value = SyncState.Offline("Not connected")
+        dispatch(AppEvent.CredentialsReset)
     }
 
     /**
@@ -264,7 +368,7 @@ class MainActivity : ComponentActivity() {
                         // joined BEFORE refreshing, so a merge that just ran is in the file
                         // and the open database when the list is rebuilt — desktop changes
                         // appear immediately, not on the next unlock.
-                        syncController?.onUnlocked()?.join()
+                        syncController.onUnlocked().join()
                         repository.refreshAfterSync()
                     }
                     VaultEngine.UnlockResult.WrongPassword ->
@@ -283,7 +387,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Near-black full-screen text for NeedsLogin/Working/Error, in UnlockScreen's style. */
+    /** Near-black full-screen text for Working/Error, in UnlockScreen's style. */
     @Composable
     private fun GateText(text: String) {
         Box(
