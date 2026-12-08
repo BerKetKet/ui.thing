@@ -4,6 +4,8 @@ import com.kunzisoft.keepass.database.element.Entry
 import com.kunzisoft.keepass.database.element.Group
 import com.kunzisoft.keepass.database.element.node.NodeIdUUID
 import com.kunzisoft.keepass.model.DatabaseInfo
+import com.kunzisoft.keepass.otp.OtpElement
+import com.kunzisoft.keepass.otp.OtpType
 import vault.ui.EntrySummary
 import vault.ui.EntryDetail
 import java.util.UUID
@@ -51,7 +53,21 @@ object EntryMapper {
             password = String(entryInfo.password),
             url = entryInfo.url,
             notes = entryInfo.notes,
-            totpSecret = "", // Phase 4 fills this from otpModel.
+            // Phase 4 task 2 (read side): the base32 secret of a TOTP model, so the edit
+            // panel can display and change it. Empty for no OTP, HOTP, or anything not a
+            // TOTP. getEntryInfoFrom populates otpModel in BOTH raw flavors (the
+            // assignment runs before the raw branch), so raw = false (the flavor detail
+            // already used) is kept: it changes nothing about summaries and keeps the
+            // Phase 3 read behavior. See the report for the raw decision.
+            totpSecret = entryInfo.otpModel
+                ?.takeIf { it.type == OtpType.TOTP }
+                ?.let { model ->
+                    val chars = OtpElement(model).getBase32Secret()
+                    val base32 = String(chars)
+                    chars.fill('\u0000') // wipe the temporary copy (constraint 5)
+                    base32
+                }
+                .orEmpty(),
             group = groupLabel(pathBelowRootOf(database, entry), root.title),
         )
     }
