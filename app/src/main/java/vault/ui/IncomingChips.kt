@@ -111,7 +111,7 @@ private fun IncomingCodeChip(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
             )
         }
@@ -164,7 +164,7 @@ private fun IncomingLinkChip(
                     color = VaultColors.Text,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
             )
         }

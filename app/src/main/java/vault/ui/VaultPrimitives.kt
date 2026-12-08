@@ -1,5 +1,8 @@
 package vault.ui
 
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -140,7 +143,7 @@ internal fun VaultActionButton(
                 color = textColor,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Serif,
+                fontFamily = VaultType.family,
             ),
         )
     }
@@ -172,7 +175,7 @@ internal fun VaultTextField(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
                 modifier = Modifier.padding(bottom = 6.dp),
             )
@@ -192,7 +195,7 @@ internal fun VaultTextField(
                     style = TextStyle(
                         color = VaultColors.TextSecondary,
                         fontSize = 15.sp,
-                        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Serif,
+                        fontFamily = if (monospace) FontFamily.Monospace else VaultType.family,
                     ),
                 )
             }
@@ -207,7 +210,7 @@ internal fun VaultTextField(
                 textStyle = TextStyle(
                     color = VaultColors.Text,
                     fontSize = 15.sp,
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Serif,
+                    fontFamily = if (monospace) FontFamily.Monospace else VaultType.family,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -219,161 +222,75 @@ internal fun VaultTextField(
 }
 
 @Composable
-internal fun PlusGlyph(
-    color: Color,
-    contentDescriptionText: String,
-    size: Dp = 18.dp,
-) {
-    Canvas(
-        modifier = Modifier
-            .size(size)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val stroke = 2.dp.toPx()
-        val halfW = this.size.width / 2f
-        val halfH = this.size.height / 2f
-        val inset = this.size.minDimension * 0.14f
-        drawLine(color, Offset(halfW, inset), Offset(halfW, this.size.height - inset), stroke, StrokeCap.Round)
-        drawLine(color, Offset(inset, halfH), Offset(this.size.width - inset, halfH), stroke, StrokeCap.Round)
-    }
-}
-
-@Composable
-internal fun CloseGlyph(
-    color: Color,
-    contentDescriptionText: String,
-    size: Dp = 16.dp,
-) {
-    Canvas(
-        modifier = Modifier
-            .size(size)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val stroke = 1.8.dp.toPx()
-        val inset = this.size.minDimension * 0.18f
-        drawLine(color, Offset(inset, inset), Offset(this.size.width - inset, this.size.height - inset), stroke, StrokeCap.Round)
-        drawLine(color, Offset(this.size.width - inset, inset), Offset(inset, this.size.height - inset), stroke, StrokeCap.Round)
-    }
-}
-
-@Composable
-internal fun LockGlyph(
-    color: Color,
-    contentDescriptionText: String,
-    size: Dp = 18.dp,
-) {
-    Canvas(
-        modifier = Modifier
-            .size(size)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val stroke = 1.75.dp.toPx()
+internal fun PlusGlyph(color: Color, contentDescriptionText: String, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = contentDescriptionText }) {
         val w = this.size.width
-        val h = this.size.height
-        val bodyTop = h * 0.46f
-        val bodyLeft = w * 0.16f
-        val bodyWidth = w * 0.68f
-        val bodyHeight = h * 0.44f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(bodyLeft, bodyTop),
-            size = Size(bodyWidth, bodyHeight),
-            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
-            style = Stroke(width = stroke),
-        )
-        val shackleWidth = w * 0.42f
-        val shackleLeft = (w - shackleWidth) / 2f
-        drawArc(
-            color = color,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(shackleLeft, h * 0.12f),
-            size = Size(shackleWidth, h * 0.42f),
-            style = Stroke(width = stroke, cap = StrokeCap.Round),
-        )
-        drawLine(
-            color = color,
-            start = Offset(shackleLeft, h * 0.33f),
-            end = Offset(shackleLeft, bodyTop),
-            strokeWidth = stroke,
-        )
-        drawLine(
-            color = color,
-            start = Offset(shackleLeft + shackleWidth, h * 0.33f),
-            end = Offset(shackleLeft + shackleWidth, bodyTop),
-            strokeWidth = stroke,
-        )
+        for (i in 0..3) kite(color, i * 90f, 0.5f, 0.13f)
     }
 }
 
 @Composable
-internal fun SlidersGlyph(
-    color: Color,
-    contentDescriptionText: String,
-    size: Dp = 18.dp,
-) {
-    Canvas(
-        modifier = Modifier
-            .size(size)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val stroke = 1.75.dp.toPx()
+internal fun CloseGlyph(color: Color, contentDescriptionText: String, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = contentDescriptionText }) {
         val w = this.size.width
-        val h = this.size.height
-        val pad = w * 0.12f
-        val y1 = h * 0.28f
-        val y2 = h * 0.72f
-        val knobR = w * 0.11f
-        drawLine(color, Offset(pad, y1), Offset(w - pad, y1), stroke, StrokeCap.Round)
-        drawCircle(VaultColors.Panel, radius = knobR, center = Offset(w * 0.36f, y1))
-        drawCircle(color, radius = knobR, center = Offset(w * 0.36f, y1), style = Stroke(stroke))
-        drawLine(color, Offset(pad, y2), Offset(w - pad, y2), stroke, StrokeCap.Round)
-        drawCircle(VaultColors.Panel, radius = knobR, center = Offset(w * 0.64f, y2))
-        drawCircle(color, radius = knobR, center = Offset(w * 0.64f, y2), style = Stroke(stroke))
+        for (i in 0..3) kite(color, 45f + i * 90f, 0.5f, 0.08f)
     }
 }
 
 @Composable
-internal fun SearchGlyph(
-    color: Color,
-    contentDescriptionText: String,
-    size: Dp = 16.dp,
-) {
-    Canvas(
-        modifier = Modifier
-            .size(size)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val stroke = 1.75.dp.toPx()
-        val r = this.size.minDimension * 0.32f
-        val center = Offset(this.size.width * 0.42f, this.size.height * 0.42f)
-        drawCircle(color = color, radius = r, center = center, style = Stroke(stroke))
-        val handleStart = Offset(center.x + r * 0.72f, center.y + r * 0.72f)
-        val handleEnd = Offset(this.size.width * 0.88f, this.size.height * 0.88f)
-        drawLine(color, handleStart, handleEnd, stroke, StrokeCap.Round)
-    }
-}
-
-@Composable
-internal fun BackGlyph(
-    color: Color,
-    contentDescriptionText: String,
-    size: Dp = 18.dp,
-) {
-    Canvas(
-        modifier = Modifier
-            .size(size)
-            .semantics { contentDescription = contentDescriptionText },
-    ) {
-        val stroke = 1.8.dp.toPx()
+internal fun LockGlyph(color: Color, contentDescriptionText: String, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = contentDescriptionText }) {
         val w = this.size.width
-        val h = this.size.height
-        val midY = h / 2f
-        val leftX = w * 0.18f
-        val rightX = w * 0.84f
-        drawLine(color, Offset(leftX, midY), Offset(rightX, midY), stroke, StrokeCap.Round)
-        drawLine(color, Offset(leftX, midY), Offset(w * 0.46f, h * 0.22f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(leftX, midY), Offset(w * 0.46f, h * 0.78f), stroke, StrokeCap.Round)
+        drawArc(color, 180f, 180f, false, at(0.28f, 0.08f), Size(w * 0.44f, w * 0.56f), style = Stroke(w * 0.09f))
+        fold(color, 0.14f to 0.44f, 0.86f to 0.44f, 0.5f to 0.7f)
+        fold(color.copy(alpha = 0.6f), 0.14f to 0.44f, 0.5f to 0.7f, 0.14f to 0.94f)
+        fold(color.copy(alpha = 0.6f), 0.86f to 0.44f, 0.5f to 0.7f, 0.86f to 0.94f)
+        fold(color.copy(alpha = 0.85f), 0.14f to 0.94f, 0.5f to 0.7f, 0.86f to 0.94f)
+    }
+}
+
+@Composable
+internal fun SlidersGlyph(color: Color, contentDescriptionText: String, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = contentDescriptionText }) {
+        val w = this.size.width
+        for (i in 0..5) kite(color.copy(alpha = if (i % 2 == 0) 1f else 0.6f), i * 60f, 0.52f, 0.2f)
+    }
+}
+
+@Composable
+internal fun SearchGlyph(color: Color, contentDescriptionText: String, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = contentDescriptionText }) {
+        val w = this.size.width
+        drawArc(color, 70f, 320f, false, at(0.08f, 0.08f), Size(w * 0.66f, w * 0.66f), style = Stroke(w * 0.1f, cap = StrokeCap.Round))
+        fold(color, 0.62f to 0.7f, 0.7f to 0.62f, 0.96f to 0.96f)
+    }
+}
+
+@Composable
+internal fun BackGlyph(color: Color, contentDescriptionText: String, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = contentDescriptionText }) {
+        val w = this.size.width
+        fold(color, 0.1f to 0.5f, 0.72f to 0.12f, 0.46f to 0.5f)
+        fold(color.copy(alpha = 0.6f), 0.1f to 0.5f, 0.46f to 0.5f, 0.72f to 0.88f)
+    }
+}
+
+private fun DrawScope.at(x: Float, y: Float) = Offset(size.width * x, size.width * y)
+
+private fun DrawScope.fold(color: Color, a: Pair<Float, Float>, b: Pair<Float, Float>, c: Pair<Float, Float>) {
+    val p = Path()
+    listOf(a, b, c).forEachIndexed { i, q ->
+        val o = at(q.first, q.second)
+        if (i == 0) p.moveTo(o.x, o.y) else p.lineTo(o.x, o.y)
+    }
+    p.close()
+    drawPath(p, color)
+}
+
+/** A folded point from the centre. */
+private fun DrawScope.kite(color: Color, degrees: Float, length: Float, half: Float) {
+    rotate(degrees) {
+        fold(color, 0.5f to 0.5f, 0.5f - half to 0.5f - half, 0.5f to 0.5f - length)
+        fold(color.copy(alpha = color.alpha * 0.65f), 0.5f to 0.5f, 0.5f to 0.5f - length, 0.5f + half to 0.5f - half)
     }
 }

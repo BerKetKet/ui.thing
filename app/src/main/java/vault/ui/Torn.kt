@@ -43,7 +43,7 @@ object TornShape : Shape {
 /** A small folded crest, one per entry, from its id only. */
 @Composable
 fun Mon(id: String) {
-    Canvas(Modifier.size(34.dp)) {
+    Canvas(Modifier.size(48.dp)) {
         val r = Random(id.hashCode())
         val points = 5 + r.nextInt(6)
         val waist = 0.3f + r.nextFloat() * 0.45f

@@ -105,7 +105,7 @@ fun EditPanel(
                         color = VaultColors.Text,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = VaultType.family,
                     ),
                     modifier = Modifier.weight(1f),
                 )
@@ -246,7 +246,7 @@ fun EditPanel(
                                         color = if (selected) VaultColors.TextOnAccent else VaultColors.TextSecondary,
                                         fontSize = 12.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        fontFamily = FontFamily.Serif,
+                                        fontFamily = VaultType.family,
                                     ),
                                 )
                             }
@@ -262,7 +262,7 @@ fun EditPanel(
                     style = TextStyle(
                         color = VaultColors.Danger,
                         fontSize = 13.sp,
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = VaultType.family,
                     ),
                     modifier = Modifier
                         .padding(top = 10.dp)

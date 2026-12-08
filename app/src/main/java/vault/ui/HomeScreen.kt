@@ -1,5 +1,9 @@
 package vault.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -109,26 +113,20 @@ fun HomeScreen(
                         style = TextStyle(
                             color = VaultColors.TextSecondary,
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = VaultType.family,
                         ),
                     )
                 }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = 264.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("entry_list"),
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 264.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize().testTag("entry_list"),
                 ) {
-                    items(
-                        items = filteredEntries,
-                        key = { it.id },
-                    ) { entry ->
-                        EntryRow(
-                            entry = entry,
-                            onClick = { onEntryClick(entry.id) },
-                        )
-                        VaultDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    items(items = filteredEntries, key = { it.id }) { entry ->
+                        EntryRow(entry = entry, onClick = { onEntryClick(entry.id) })
                     }
                 }
             }
@@ -172,7 +170,7 @@ private fun GroupChipRow(
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("group_chip_row"),
@@ -201,7 +199,7 @@ private fun GroupChipRow(
                         color = if (selected) VaultColors.TextOnAccent else VaultColors.Text,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = VaultType.family,
                     ),
                 )
             }
@@ -214,18 +212,19 @@ private fun EntryRow(
     entry: EntrySummary,
     onClick: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 62.dp)
+            .clip(TornShape)
+            .washi(VaultColors.Panel, entry.id)
             .noRippleClickable(onClick = onClick)
             .testTag("entry_row_${entry.id}")
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 18.dp),
     ) {
         Mon(entry.id)
-        Spacer(modifier = Modifier.width(14.dp))
-        Column {
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(
             text = entry.title,
             maxLines = 1,
@@ -234,7 +233,7 @@ private fun EntryRow(
                 color = VaultColors.Text,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Serif,
+                fontFamily = VaultType.family,
             ),
         )
         if (entry.username.isNotBlank()) {
@@ -246,7 +245,7 @@ private fun EntryRow(
                 style = TextStyle(
                     color = VaultColors.TextSecondary,
                     fontSize = 13.sp,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
             )
         }
@@ -278,22 +277,17 @@ private fun BottomThumbControls(
             style = TextStyle(
                 color = syncColor,
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Serif,
+                fontFamily = VaultType.family,
             ),
             modifier = Modifier
-                .padding(start = 6.dp)
+                .align(Alignment.CenterHorizontally)
                 .testTag("sync_status_text"),
         )
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .height(48.dp)
                     .background(VaultColors.Panel, pillShape)
                     .border(1.dp, VaultColors.Divider, pillShape)
@@ -315,7 +309,7 @@ private fun BottomThumbControls(
                             style = TextStyle(
                                 color = VaultColors.TextSecondary,
                                 fontSize = 14.sp,
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = VaultType.family,
                             ),
                         )
                     }
@@ -327,7 +321,7 @@ private fun BottomThumbControls(
                         textStyle = TextStyle(
                             color = VaultColors.Text,
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = VaultType.family,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -355,25 +349,11 @@ private fun BottomThumbControls(
                 }
             }
 
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(VaultColors.Accent, buttonShape)
-                    .noRippleClickable(onClick = onNewEntry)
-                    .testTag("add_entry_button")
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "New entry"
-                    },
-            ) {
-                PlusGlyph(
-                    color = VaultColors.TextOnAccent,
-                    contentDescriptionText = "New entry",
-                    size = 18.dp,
-                )
-            }
-
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -391,6 +371,25 @@ private fun BottomThumbControls(
                     color = VaultColors.Text,
                     contentDescriptionText = "Lock vault",
                     size = 18.dp,
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(VaultColors.Accent, buttonShape)
+                    .noRippleClickable(onClick = onNewEntry)
+                    .testTag("add_entry_button")
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "New entry"
+                    },
+            ) {
+                PlusGlyph(
+                    color = VaultColors.TextOnAccent,
+                    contentDescriptionText = "New entry",
+                    size = 28.dp,
                 )
             }
 

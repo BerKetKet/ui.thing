@@ -102,7 +102,7 @@ fun EntryPanel(
                             color = VaultColors.Text,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = VaultType.family,
                         ),
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -111,7 +111,7 @@ fun EntryPanel(
                         style = TextStyle(
                             color = if (copiedLabel != null) VaultColors.Accent else VaultColors.TextSecondary,
                             fontSize = 12.sp,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = VaultType.family,
                         ),
                         modifier = Modifier.testTag("entry_panel_status"),
                     )
@@ -247,7 +247,7 @@ private fun TapToCopyField(
             style = TextStyle(
                 color = VaultColors.TextSecondary,
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Serif,
+                fontFamily = VaultType.family,
             ),
         )
         Spacer(modifier = Modifier.height(4.dp))
@@ -256,7 +256,7 @@ private fun TapToCopyField(
             style = TextStyle(
                 color = VaultColors.Text,
                 fontSize = 15.sp,
-                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Serif,
+                fontFamily = if (monospace) FontFamily.Monospace else VaultType.family,
             ),
         )
     }
@@ -292,7 +292,7 @@ private fun PasswordCopyField(
                 style = TextStyle(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
             )
             Spacer(modifier = Modifier.height(4.dp))
@@ -324,7 +324,7 @@ private fun PasswordCopyField(
                     color = VaultColors.Accent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
             )
         }
@@ -362,7 +362,7 @@ private fun TotpCopyField(
                 style = TextStyle(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = VaultType.family,
                 ),
             )
             Spacer(modifier = Modifier.height(4.dp))

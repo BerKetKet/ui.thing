@@ -25,6 +25,7 @@ import kotlin.random.Random
 
 @Composable
 fun FollowSystemPaper() {
+    LoadMincho()
     val dark = isSystemInDarkTheme()
     SideEffect { VaultColors.night = dark }
 }

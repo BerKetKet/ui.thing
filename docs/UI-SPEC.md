@@ -7,7 +7,7 @@ The UI talks to the engine through `VaultRepository` and uses fake data until it
 - One home screen. Everything else floats over it as a panel. Anything is reachable in two taps.
 - Kami (paper). Motion only answers an action or shows time running out; secrets never wait for an animation.
 - Compose foundation and its animation APIs only (no Material, no ripples, no new dependencies). Texture is drawn in code.
-- Serif type.
+- Shippori Mincho (assets/fonts, OFL). Symmetrical layout: centred chips, two-column entry sheets, centred bottom controls.
 - Controls live in the bottom thumb zone.
 - Secrets: FLAG_SECURE on every window, clipboard marked sensitive and cleared after 30 s, nothing secret ever logged.
 
