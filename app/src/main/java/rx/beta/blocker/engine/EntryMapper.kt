@@ -53,7 +53,7 @@ object EntryMapper {
             totpSecret = "", // Phase 4 fills this from otpModel.
             group = groupLabel(pathBelowRootOf(database, entry), root.title),
         )
-()    }
+    }
 
     // --- internals: the group tree walk ---
 
@@ -67,8 +67,6 @@ object EntryMapper {
         database: DatabaseInfo,
         visit: (Entry, List<String>) -> Unit,
     ) {
-        // This group may itself be the Recycle Bin or Templates, but callers only descend
-        // into already-filtered children; entries directly here are visited.
         group.getChildEntries().forEach { entry -> visit(entry, pathBelowRoot) }
         group.getChildGroups().forEach { child ->
             if (database.groupIsInRecycleBin(child) || database.groupIsInTemplates(child)) return@forEach
@@ -85,6 +83,7 @@ object EntryMapper {
             path.add(group.title)
             group = group.parent
         }
+        // The last title added is the root's own; D4 wants only what is below it.
         if (path.isNotEmpty()) {
             path.removeAt(path.lastIndex)
         }
