@@ -24,6 +24,7 @@ import rx.beta.blocker.koofr.KoofrRestProvider
  * app password takes effect on the next run). Both hold with [StoredCredentialProvider]:
  * a small [SyncProvider] adapter the stable coordinator talks to, whose underlying
  * Koofr provider is rebuilt from `KoofrCredentialStore.load()` at the start of every run.
+ * EVERY trigger goes through [run], so no run can miss the refresh.
  *
  * The [VaultEngine] and the [LocalVaultStore] stay serialized by the engine mutex and the
  * coordinator's own mutex: this class adds no second lock. Nothing here logs.
@@ -81,12 +82,13 @@ class SyncController(
     fun onForeground() = syncNow()
 
     /**
-     * Right after a successful unlock. The coordinator's `onUnlocked` runs the sync; a merge
-     * that was deferred (D5) now plans as MergeThenUpload.
+     * Right after a successful unlock. Runs a sync through [run] like every other trigger
+     * (so the provider is rebuilt first): a merge that was deferred (D5) now plans as
+     * MergeThenUpload, because `mergePending` is consumed by any [SyncCoordinator.sync]
+     * run. The returned [Job] completes when the run does, so the caller can refresh the
+     * entry list AFTER any merge has been written, not before.
      */
-    fun onUnlocked() {
-        scope.launch { coordinator.onUnlocked() }
-    }
+    fun onUnlocked(): Job = scope.launch { run() }
 
     /** Right after a successful Koofr login: credentials are now stored. */
     fun onLoggedIn() = syncNow()
@@ -143,6 +145,5 @@ private class StoredCredentialProvider(
     override suspend fun upload(path: String, bytes: ByteArray, expectedVersion: String): String =
         delegate().upload(path, bytes, expectedVersion)
 
-    override suspend fun create(path: String, bytes: ByteArray): String =
-        delegate().create(path, bytes)
+    override suspend fun create(path: String, bytes: ByteArray): String = delegate().create(path, bytes)
 }
