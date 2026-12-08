@@ -35,6 +35,8 @@ class SyncController(
     merger: VaultMerger,
     clock: SyncClock,
     syncStateStore: SyncStateStore,
+    /** Phase 3 (plan section 5): called at the end of every run, failed or not. */
+    private val afterRun: suspend () -> Unit = {},
 ) {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
@@ -118,11 +120,17 @@ class SyncController(
     /**
      * One run. Refreshing the provider first is what makes a changed app password take
      * effect on this run. `canSync` (already wired to the store) keeps a run with no stored
-     * credentials from doing anything at all.
+     * credentials from doing anything at all. [afterRun] fires in a finally, so a merge
+     * that happened in the background still refreshes the visible list even when the run
+     * ended in an error (the repository's refresh is a no-op while locked).
      */
     private suspend fun run() {
-        provider.refresh()
-        coordinator.sync()
+        try {
+            provider.refresh()
+            coordinator.sync()
+        } finally {
+            afterRun()
+        }
     }
 
     companion object {

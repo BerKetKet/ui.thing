@@ -37,6 +37,10 @@ fun VaultRoot(
     var showSettings by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<PanelOverlay>(PanelOverlay.None) }
     var incomingItems by remember { mutableStateOf<List<IncomingItem>>(emptyList()) }
+    // Phase 3 (plan section 5, task 3): the save/delete failure line inside the edit
+    // panel. Fixed text only: exception text is never shown (the engine throws fixed
+    // text anyway; this is the UI's own guard).
+    var editError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(repository) {
         repository.incoming.collect { item ->
@@ -118,24 +122,38 @@ fun VaultRoot(
                         existingGroups = existingGroups,
                         onGeneratePassword = { repository.generatePassword(DEFAULT_GENERATED_PASSWORD_LENGTH) },
                         onSave = { updated ->
+                            editError = null
                             coroutineScope.launch {
-                                repository.save(updated)
-                                overlay = PanelOverlay.None
+                                // Phase 3 (plan section 5, task 3): close only on success;
+                                // on failure keep the overlay open and show the fixed text.
+                                try {
+                                    repository.save(updated)
+                                    overlay = PanelOverlay.None
+                                } catch (e: Exception) {
+                                    editError = COULD_NOT_SAVE
+                                }
                             }
                         },
                         onDelete = { id ->
+                            editError = null
                             coroutineScope.launch {
-                                repository.delete(id)
-                                overlay = PanelOverlay.None
+                                try {
+                                    repository.delete(id)
+                                    overlay = PanelOverlay.None
+                                } catch (e: Exception) {
+                                    editError = COULD_NOT_SAVE
+                                }
                             }
                         },
                         onDismiss = {
+                            editError = null
                             overlay = if (entryId != null) {
                                 PanelOverlay.Viewing(entryId)
                             } else {
                                 PanelOverlay.None
                             }
                         },
+                        error = editError,
                     )
                 }
             }
@@ -145,3 +163,6 @@ fun VaultRoot(
 
 private const val MAX_INCOMING_CHIPS = 3
 private const val DEFAULT_GENERATED_PASSWORD_LENGTH = 20
+
+/** Phase 3 (plan section 5, task 3): fixed text; exception text is never shown. */
+private const val COULD_NOT_SAVE = "Could not save"

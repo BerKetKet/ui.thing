@@ -168,4 +168,23 @@ class VaultEngine(
             saveLocked()
         }
     }
+
+    /**
+     * Phase 3 (plan section 5, task 4): the write-side counterpart of [read]. Runs [block]
+     * on the open database under the engine mutex, then persists with [saveLocked] — the
+     * same one-lock shape as [mergeLocked], so a mutation and its write are never split by
+     * another engine operation (a sync's merge cannot interleave between them; constraint 6).
+     * [block] must not take the mutex itself.
+     *
+     * Throws [IllegalStateException] (fixed text) when the database is not open; throws
+     * the fixed `IOException("Could not save vault")` from [saveLocked] when the write
+     * fails. The in-memory model then holds the un-persisted change and the caller keeps
+     * it (Phase 3's rule: never roll back by reloading).
+     */
+    suspend fun <T> write(block: (DatabaseInfo) -> T): T = mutex.withLock {
+        if (!database.loaded) throw IllegalStateException("Vault is locked")
+        val result = block(database)
+        saveLocked()
+        result
+    }
 }
