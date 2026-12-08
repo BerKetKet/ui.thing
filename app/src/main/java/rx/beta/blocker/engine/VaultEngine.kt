@@ -5,22 +5,34 @@ import com.kunzisoft.keepass.database.element.MasterCredential
 import com.kunzisoft.keepass.database.exception.InvalidCredentialsDatabaseException
 import com.kunzisoft.keepass.database.exception.NoMemoryDatabaseException
 import com.kunzisoft.keepass.model.DatabaseInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * The single engine door to the KDBX file (Phase 1 task 3): one [DatabaseInfo]
  * (D1: the model class that extends the plain Database and adds entry-info mapping,
  * not the app module's ContextualDatabase), one [Mutex] over every public operation
  * (hard constraint 6), no logging, fixed plain-text error results.
+ *
+ * [tempFile] is passed in the constructor (not derived) so it is guaranteed to be the
+ * SAME path [rx.beta.blocker.sync.FileLocalVaultStore] uses as its temp file: the
+ * coordinator's download path and this engine's save path then share one temp location.
+ * That is safe by the planner's rules: a replace-local commit only ever runs while the
+ * vault is locked, and a save only ever runs while it is open, so the two never write
+ * the same temp file at the same time.
  */
 class VaultEngine(
     private val localFile: File,
+    private val tempFile: File,
     private val binaryDir: File,
-    private val limits: Limits,
+    /** Public so [rx.beta.blocker.sync.EngineVaultMerger] can pass it to `mergeData`. */
+    val limits: Limits,
 ) {
     /** D1: DatabaseInfo, not ContextualDatabase. */
     val database = DatabaseInfo()
@@ -99,5 +111,60 @@ class VaultEngine(
      */
     suspend fun <T> read(block: (DatabaseInfo) -> T): T? = mutex.withLock {
         if (!database.loaded) null else block(database)
+    }
+
+    /**
+     * Save the open database to the local file (plan section 4 task 4 "save", shared with
+     * Phase 3). Under the engine mutex, per constraint 6. The write goes to the shared
+     * temp file first and is renamed over the real file, so a crash never leaves a
+     * half-written vault. On any failure the real file is untouched and
+     * `IOException("Could not save vault")` (fixed text) is thrown.
+     */
+    suspend fun save() = mutex.withLock {
+        saveLocked()
+    }
+
+    /**
+     * The save body without the mutex. Internal: callable only from code that already
+     * holds the engine mutex ([save], or the merge path through [mergeLocked]).
+     *
+     * Why this exists: Kotlin's [Mutex] is not reentrant, so a merger that has already
+     * taken the mutex for the merge cannot call [save] inside (that would deadlock).
+     * The merge path instead takes the mutex ONCE in [mergeLocked], runs the merge and
+     * then this function, which also means no other engine operation can interleave
+     * between the merge and the write.
+     */
+    internal suspend fun saveLocked() {
+        try {
+            database.checkVersion()
+            database.saveData(
+                cacheFile = File.createTempFile("db_", ".tmp", binaryDir),
+                databaseOutputStream = { FileOutputStream(tempFile) },
+                masterCredential = null, // reuse the composite key of the open database
+                challengeResponseRetriever = { _, _ -> throw UnsupportedOperationException() },
+                limits = limits,
+            )
+            if (!tempFile.renameTo(localFile)) throw IOException("Could not save vault")
+        } catch (e: CancellationException) {
+            tempFile.delete()
+            throw e
+        } catch (e: Exception) {
+            tempFile.delete()
+            throw IOException("Could not save vault")
+        }
+    }
+
+    /**
+     * Run a merge plus its save under ONE acquisition of the engine mutex (D5: the merge
+     * reuses the open database's key, so the database must be open). Internal: only
+     * [rx.beta.blocker.sync.EngineVaultMerger] calls this. [block] receives the database
+     * and performs the merge; on its return the result is saved with [saveLocked], so the
+     * merged model and the written file are never split by another engine operation.
+     */
+    internal suspend fun mergeLocked(block: (DatabaseInfo) -> Unit) {
+        mutex.withLock {
+            block(database)
+            saveLocked()
+        }
     }
 }

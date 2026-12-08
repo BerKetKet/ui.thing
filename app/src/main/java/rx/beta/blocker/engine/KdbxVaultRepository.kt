@@ -19,21 +19,26 @@ import vault.ui.VaultRepository
 /**
  * Phase 1 task 5: the real [VaultRepository] on top of [VaultEngine] and [EntryMapper].
  * Reads go through [VaultEngine.read] so they queue with unlock/lock under the engine's
- * single mutex (constraint 6); `save`/`delete` wait for Phase 3; TOTP and sync wait for
- * Phase 2/4. No logging, and no password ever stored.
+ * single mutex (constraint 6); `save`/`delete` wait for Phase 3; TOTP waits for Phase 4.
+ * Phase 2 task 7: `syncState` is the coordinator's real state when one is supplied, and
+ * [refreshAfterSync] rebuilds the list after a merge or a replaced local file. No logging,
+ * and no password ever stored.
  */
 class KdbxVaultRepository(
     private val engine: VaultEngine,
     private val scope: CoroutineScope,
+    syncState: StateFlow<SyncState> = MutableStateFlow<SyncState>(SyncState.Offline("Local only")),
 ) : VaultRepository {
 
     private val _entries = MutableStateFlow<List<EntrySummary>>(emptyList())
 
     override val entries: StateFlow<List<EntrySummary>> = _entries
 
-    /** Phase 1 has no Koofr connection yet: the only honest sync state is local-only offline. */
-    private val _syncState = MutableStateFlow<SyncState>(SyncState.Offline("Local only"))
-    override val syncState: StateFlow<SyncState> = _syncState
+    /**
+     * Phase 2 task 7: the caller supplies the coordinator's `state` flow. The default keeps
+     * the Phase 1 behavior ("Local only") so a repository built without sync still works.
+     */
+    override val syncState: StateFlow<SyncState> = syncState
 
     /** Nothing arrives from the outside world in Phase 1. */
     override val incoming: Flow<IncomingItem> = emptyFlow()
@@ -55,6 +60,16 @@ class KdbxVaultRepository(
     /** Rebuild the entry list from the open database; empty when it is not open. */
     private suspend fun refreshEntries() {
         _entries.value = engine.read { EntryMapper.summaries(it) } ?: emptyList()
+    }
+
+    /**
+     * Phase 2 task 7: after a merge or a replaced local file, reload the entry list from
+     * the open database. A no-op while locked (an empty list is already correct then);
+     * the read queues with unlock/lock under the engine mutex, so it never sees a
+     * half-open database. Editing (Phase 3) is untouched: this reads, it never writes.
+     */
+    suspend fun refreshAfterSync() {
+        if (engine.isOpen) refreshEntries()
     }
 
     override fun entry(id: String): Flow<EntryDetail?> = flow {
