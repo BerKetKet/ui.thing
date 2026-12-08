@@ -44,50 +44,25 @@ class VaultEngine(
      * Every failure closes the database again, so the engine is never half-open.
      */
     suspend fun unlock(password: CharArray): UnlockResult = withContext(Dispatchers.Default) {
-        mutex.withLock {
-            // Same order as LoadDatabaseRunnable: close whatever is there before loading.
-            database.clearAndClose(binaryDir)
-            val credential = MasterCredential(password, null, null)
-            try {
-                localFile.inputStream().use { stream ->
-                    database.loadData(
-                        databaseStream = stream,
-                        masterCredential = credential,
-                        challengeResponseRetriever = { _, _ -> throw UnsupportedOperationException() },
-                        readOnly = false,
-                        allowUserVerification = false,
-                        cacheDirectory = binaryDir,
-                        limits = limits,
-                        fixDuplicateUUID = false,
-                        progressTaskUpdater = null,
-                    )
-                }
-                UnlockResult.Ok
-            } catch (e: InvalidCredentialsDatabaseException) {
-                database.clearAndClose(binaryDir)
-                UnlockResult.WrongPassword
-            } catch (e: NoMemoryDatabaseException) {
-                database.clearAndClose(binaryDir)
-                UnlockResult.Failed("Not enough memory to open the vault")
-            } catch (e: OutOfMemoryError) {
-                database.clearAndClose(binaryDir)
-                UnlockResult.Failed("Not enough memory to open the vault")
-            } catch (e: Exception) {
-                database.clearAndClose(binaryDir)
-                UnlockResult.Failed("Could not open the vault")
-            } finally {
-                // Wipe the credential's own copy of the password (MasterCredential.clear()).
-                credential.clear()
-            }
-        }
+        midUnlock()
     }
 
     /**
      * Close the vault and wipe in-memory keys and binaries. Suspending on purpose: it must
      * queue behind any in-flight unlock (Argon2 is slow) rather than race it, which a
-     * non-suspending variant cannot guarantee. Call it from a coroutine.
+     non-suspending variant cannot guarantee. Call it from a coroutine.
      */
     suspend fun lock() = mutex.withLock {
         database.clearAndClose(binaryDir)
+    }
+
+    /**
+     * Read-side hook for Phase 1 task 5: takes the engine mutex, returns null when the
+     * database is not open, otherwise runs [block] on the open database and returns its result.
+     * The repository calls this for every read, so reads queue with unlock/lock (constraint 6)
+     * and never see a half-open database.
+     */
+    suspend fun <T> read(block: (DatabaseInfo) -> T): T? = mutex.withLock {
+        if (!database.loaded) null else block(database)
     }
 }
