@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
      * anything at all. Held in the composition root, outside recomposition. D20: the
      * remote path inside is DefaultDatabase.PATH (the test file), never the real vault.
      */
-    private val syncController by lazy {
+    private val syncController: SyncController by lazy {
         SyncController(
             credentialStore = credentialStore,
             local = FileLocalVaultStore(vaultFile, vaultTempFile),
@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
      * Phase 2 task 7: syncState is the coordinator's real state while credentials exist,
      * and "Not connected" while none are stored.
      */
-    private val repository by lazy {
+    private val repository: KdbxVaultRepository by lazy {
         KdbxVaultRepository(
             engine = engine,
             scope = lifecycleScope,
