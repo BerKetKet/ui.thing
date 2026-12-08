@@ -19,7 +19,7 @@ private interface KoofrMountApi {
  * subtypes because login is not a [rx.beta.blocker.sync.SyncProvider] call: the caller is a UI panel,
  * not the sync loop, and a success/failure value it can `when` over is simpler than catching exception
  * types it cannot otherwise distinguish. The outcomes map to the same conditions: 401 is a wrong app
- * password, 429 is the failed-login penalty box, anything else that cannot reach the server is
+ * password, 429 is the failed-login penalty box, anything else that cannot reach or use the server is
  * offline. [mountId] is the primary mount, ready for [KoofrCredentialStore.save].
  */
 sealed interface KoofrLoginResult {
@@ -54,6 +54,10 @@ suspend fun koofrLogin(appPassword: String): KoofrLoginResult {
             else -> KoofrLoginResult.Offline
         }
     } catch (e: java.io.IOException) {
+        KoofrLoginResult.Offline
+    } catch (e: NoSuchElementException) {
+        // No primary mount in the response: an unusable server state gets the same fixed-text
+        // outcome instead of crashing the login panel with a raw exception.
         KoofrLoginResult.Offline
     }
 }
