@@ -6,54 +6,57 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import rx.beta.blocker.koofr.DefaultDatabase
 import rx.beta.blocker.koofr.KoofrCredentialStore
+import rx.beta.blocker.koofr.KoofrCredentials
 import rx.beta.blocker.koofr.KoofrRestProvider
 
 /**
- * The sync triggers, per plan section 4 task 4: after login, on app start, after unlock,
- * debounced 1.5 s after a save (Phase 3 will call [requestSync] for that), and on foreground.
+ * The sync triggers, per plan section 4 task 4: after login ([onLoggedIn]), on app start
+ * ([onAppStart]), after unlock ([onUnlocked]), debounced 1.5 s after a save
+ * ([requestSync]; Phase 3's save calls it), and on foreground ([onForeground]).
  * No polling, no service (the plan's "sync when opened" decision).
  *
- * Credentials come from [KoofrCredentialStore.load] and [KoofrRestProvider] is created per
- * run from the stored credentials, so a changed app password takes effect on the next run.
- * [requestSync] debounces 1.5 s and coalesces: repeated calls inside the window collapse
- * into one run at the end of the last one.
+ * The card pins down two things that pull in opposite directions: the controller owns ONE
+ * [SyncCoordinator] (whose `state` flow the repository shows), while the
+ * [KoofrRestProvider] must be created per run from the stored credentials (so a changed
+ * app password takes effect on the next run). Both hold with [StoredCredentialProvider]:
+ * a small [SyncProvider] adapter the stable coordinator talks to, whose underlying
+ * Koofr provider is rebuilt from `KoofrCredentialStore.load()` at the start of every run.
  *
- * The [VaultEngine] and the [LocalVaultStore] are serialized by the engine mutex and the
- * coordinator's own mutex respectively: this class adds no second lock. Nothing here logs.
+ * The [VaultEngine] and the [LocalVaultStore] stay serialized by the engine mutex and the
+ * coordinator's own mutex: this class adds no second lock. Nothing here logs.
  */
 class SyncController(
     private val credentialStore: KoofrCredentialStore,
-    private val coordinator: SyncCoordinator,
-    private val onStateChanged: (vault.ui.SyncState) -> Unit = {},
+    local: LocalVaultStore,
+    merger: VaultMerger,
+    clock: SyncClock,
+    syncStateStore: SyncStateStore,
 ) {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    /** The in-flight sync run, or the debounce job while one is waiting out its window. */
+    /** Per run: rebuild the Koofr provider from whatever credentials are stored right now. */
+    private val provider = StoredCredentialProvider(credentialStore)
+
+    /** One stable coordinator for the process, so `state` and the run mutex never reset. */
+    val coordinator: SyncCoordinator = SyncCoordinator(
+        provider = provider,
+        local = local,
+        merger = merger,
+        clock = clock,
+        store = syncStateStore,
+        remotePath = DefaultDatabase.PATH,
+        canSync = { credentialStore.load() != null },
+    )
+
+    /** The in-flight debounce job, or null when no request is waiting out its window. */
     private var pendingJob: Job? = null
 
-    init {
-        // Mirror the coordinator's state to the caller (e.g. a repository or the settings
-        // status text) without the caller holding the coroutine scope.
-        coordinator.state
-            .onEach(onStateChanged)
-            .launchIn(scope)
-    }
-
     /**
-     * The remote path: D20 says development always points at the test file; the constant
-     * is the single switch point, so this class never hardcodes a path.
-     */
-    private val remotePath: String = DefaultDatabase.PATH
-
-    /**
-     * Debounced sync (1.5 s, coalescing). The first call starts the window; every call inside
-     * it resets the remaining wait; the sync runs once at the end of the last window.
+     * Debounced sync (1.5 s, coalescing): the first call starts the window, every later call
+     * inside it resets the remaining wait, and one sync runs at the end of the last window.
      */
     fun requestSync() {
         pendingJob?.cancel()
@@ -64,7 +67,7 @@ class SyncController(
         }
     }
 
-    /** Run a sync now, ignoring any pending debounce (an explicit trigger outranks a debounced one). */
+    /** Run a sync now; an explicit trigger outranks and cancels any pending debounce. */
     fun syncNow() {
         pendingJob?.cancel()
         pendingJob = null
@@ -77,12 +80,15 @@ class SyncController(
     /** The activity's onStart: the app returned to the foreground. */
     fun onForeground() = syncNow()
 
-    /** Right after a successful unlock; the coordinator's own onUnlocked runs the sync. */
+    /**
+     * Right after a successful unlock. The coordinator's `onUnlocked` runs the sync; a merge
+     * that was deferred (D5) now plans as MergeThenUpload.
+     */
     fun onUnlocked() {
         scope.launch { coordinator.onUnlocked() }
     }
 
-    /** Right after a successful Koofr login: credentials are now stored, so a run can happen. */
+    /** Right after a successful Koofr login: credentials are now stored. */
     fun onLoggedIn() = syncNow()
 
     /** Cancel every run and the debounce; call when the host is going away. */
@@ -91,30 +97,52 @@ class SyncController(
     }
 
     /**
-     * One run. The provider is built from the stored credentials each time, and the
-     * coordinator's `canSync` is already wired to the store by the composition root, so a
-     * run with no stored credentials does nothing at all.
+     * One run. Refreshing the provider first is what makes a changed app password take
+     * effect on this run. `canSync` (already wired to the store) keeps a run with no stored
+     * credentials from doing anything at all.
      */
     private suspend fun run() {
-        val credentials = credentialStore.load() ?: return
-        val provider = KoofrRestProvider(
-            appPassword = credentials.appPassword,
-            mountId = credentials.mountId,
-        )
-        // A provider with changed credentials can only be built per run, never cached.
-        SyncCoordinator(
-            provider = provider,
-            local = localVaultStore,
-            merger = merger,
-            clock = clock,
-            store = syncStateStore,
-            remotePath = remotePath,
-            canSync = { credentialStore.load() != null },
-        ).sync()
+        provider.refresh()
+        coordinator.sync()
     }
 
     companion object {
         /** Plan section 4 task 4: the debounce window after a local save. */
         const val DEBOUNCE_MS = 1500L
     }
+}
+
+/**
+ * A stable [SyncProvider] front for a [SyncCoordinator] that must live longer than any one
+ * set of credentials. [refresh] builds a fresh [KoofrRestProvider] from the stored
+ * [KoofrCredentials]; the controller calls it at the start of every run. Until the first
+ * refresh (or after credentials were cleared) calls throw [SyncException.Offline], which
+ * the coordinator maps to the "Offline" state; a run can only start when `canSync` saw
+ * credentials, so in practice this is unreachable.
+ */
+private class StoredCredentialProvider(
+    private val credentialStore: KoofrCredentialStore,
+) : SyncProvider {
+
+    @Volatile
+    private var koofr: KoofrRestProvider? = null
+
+    /** Build the per-run provider from the credentials stored right now. */
+    fun refresh() {
+        credentialStore.load()?.let { credentials ->
+            koofr = KoofrRestProvider(credentials.appPassword, credentials.mountId)
+        }
+    }
+
+    private fun delegate(): SyncProvider = koofr ?: throw SyncException.Offline()
+
+    override suspend fun remoteVersion(path: String): String? = delegate().remoteVersion(path)
+
+    override suspend fun download(path: String): ByteArray = delegate().download(path)
+
+    override suspend fun upload(path: String, bytes: ByteArray, expectedVersion: String): String =
+        delegate().upload(path, bytes, expectedVersion)
+
+    override suspend fun create(path: String, bytes: ByteArray): String =
+        delegate().create(path, bytes)
 }
