@@ -1,6 +1,5 @@
 package rx.beta.blocker.koofr
 
-import rx.beta.blocker.sync.SyncException
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -16,12 +15,12 @@ private interface KoofrMountApi {
 }
 
 /**
- * Result of a login attempt. A sealed result instead of throwing [SyncException] subtypes because
- * login is not a [rx.beta.blocker.sync.SyncProvider] call: the caller is a UI panel, not the sync
- * loop, and a success/failure value it can `when` over is simpler than catching exception types it
- * cannot otherwise distinguish. The outcomes map to the same conditions: 401 is a wrong app password,
- * 429 is the failed-login penalty box, anything else that cannot reach the server is offline.
- * [mountId] is the primary mount, ready for [KoofrCredentialStore.save].
+ * Result of a login attempt. A sealed result instead of throwing [rx.beta.blocker.sync.SyncException]
+ * subtypes because login is not a [rx.beta.blocker.sync.SyncProvider] call: the caller is a UI panel,
+ * not the sync loop, and a success/failure value it can `when` over is simpler than catching exception
+ * types it cannot otherwise distinguish. The outcomes map to the same conditions: 401 is a wrong app
+ * password, 429 is the failed-login penalty box, anything else that cannot reach the server is
+ * offline. [mountId] is the primary mount, ready for [KoofrCredentialStore.save].
  */
 sealed interface KoofrLoginResult {
     data class Success(val mountId: String) : KoofrLoginResult
