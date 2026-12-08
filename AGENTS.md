@@ -1,3 +1,8 @@
+> **You are on `ui/kami`: the visual redesign branch, run in parallel with app work.**
+> Change only the look and motion (`app/src/main/java/vault/ui/` and design docs). Leave `VaultRepository`, the engine, sync and Koofr alone.
+> App work belongs on `de-google`: where the docs below say to start from `de-google`, start from `ui/kami` for design tasks.
+> The design direction (Japanese paper) is still being agreed; `docs/UI-SPEC.md` has not been rewritten yet.
+
 # Agents start here
 
 You are a task session: you receive one task card, do only that, and hand back a zip. You do not push to GitHub, and you do not need to know who else is working.
