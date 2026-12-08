@@ -18,9 +18,11 @@ Done: live TOTP display and safe add/change/remove of a TOTP secret, exactly the
     - `OtpAuthUri`: old raw fields stripped (a stale legacy secret must not linger next to the new model), model set from the engine's parsed element. A parse failure (or null secret) throws `InvalidInputException` with the fixed sentence "That link could not be read. Check that it is a complete otpauth link."
     - `Base32`: old raw fields stripped, model set; `setBase32Secret` failure throws "That secret could not be used. Check it for typos."
     - Wipes: the `currentBase32` CharArray is zeroed after classification; `verdict.secret` is converted to CharArray at the single call site of `setBase32Secret` and not retained.
+  - `createNew`: classifies with `currentBase32 = null` (a new entry has no existing OTP), so the same five-case rule applies before anything is created.
 - **EDIT** `app/src/main/java/vault/ui/VaultRoot.kt` (minimal): the save catch now distinguishes `InvalidInputException` (show its fixed-sentence message) from everything else (fixed "Could not save"). Busy guard and close-on-success unchanged. No new imports (`InvalidInputException` is in the same package).
 - **EDIT** `app/src/main/java/vault/ui/EditPanel.kt` (minimal): the TOTP field is now `masked = true` (the `VaultTextField` masked mode, already present in `VaultPrimitives.kt`), placeholder now says "Base32 secret or otpauth link". Leaving it unchanged is the `KeepExisting` rule on the engine side, verified by `TotpEditTest`. No restyling, no logging.
 - **NOT EDITED** `app/src/main/java/vault/ui/EntryPanel.kt`: verified against the card: the `482 917` format comes from `TotpCopyField` (6-digit codes get a space after 3 digits; other lengths show as-is) and the copy passes raw `totp.code` (no space) through `copyField("TOTP", totp.code)`. Already correct; "only if a fix is needed" — none was.
+- **NOT EDITED** `FakeVaultRepository.kt`, `MainActivity.kt`, sync/Koofr/importer files: out of the card's scope.
 
 ## The `raw` decision (the card asked for it)
 
