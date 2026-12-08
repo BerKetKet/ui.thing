@@ -12,18 +12,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import rx.beta.blocker.engine.KdbxVaultRepository
+import rx.beta.blocker.engine.VaultEngine
+import rx.beta.blocker.engine.databaseLimits
 import vault.ui.AppEvent
 import vault.ui.AppGate
 import vault.ui.AppGates
@@ -36,7 +40,6 @@ import vault.ui.VaultClipboard
 import vault.ui.VaultColors
 import vault.ui.VaultRoot
 import java.io.File
-import rx.beta.blocker.engine.VaultEngine
 
 /** Debug switch (plan task 7): true keeps the fake-data path for UI work without a vault. */
 private const val USE_FAKE = false
@@ -69,12 +72,11 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
 
-        if (USE_FAKE) {
-            gate.value = AppGates.initial(hasLocalVault = true, hasCredentials = true)
-        } else if (!vaultFile.exists()) {
+        if (!USE_FAKE && !vaultFile.exists()) {
             // Phase 1 has no Koofr restore yet: no vault file is a dead end with a plain message.
             gate.value = AppGate.Error("No vault file on this device.")
         } else {
+            // Fake path pretends a vault exists; the real path requires the file checked above.
             gate.value = AppGates.initial(hasLocalVault = true, hasCredentials = true)
         }
 
@@ -84,8 +86,55 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val settingsState by remember { ... }
-            val settingsCallbacks by remember { ... }
+            var settingsState by remember {
+                mutableStateOf(
+                    SettingsUiState(
+                        koofrStatus = "Connected (last sync 2m ago)",
+                        magicLinkSenders = listOf(
+                            "auth@northwind.test",
+                            "noreply@cedarcloud.test",
+                        ),
+                        gmailImapPassword = "",
+                        permissions = listOf(
+                            PermissionStatusRow("autofill", "Autofill service", "Not enabled"),
+                            PermissionStatusRow("sms", "SMS verification codes", "Not granted"),
+                            PermissionStatusRow("notifications", "Notifications", "Not granted"),
+                        ),
+                        lockTimeout = "5 min",
+                        lockTimeoutOptions = listOf("Immediate", "1 min", "5 min", "15 min", "30 min"),
+                    ),
+                )
+            }
+
+            val settingsCallbacks = remember {
+                SettingsCallbacks(
+                    onKoofrAction = {
+                        settingsState = settingsState.copy(koofrStatus = "Sync requested")
+                    },
+                    onAddMagicLinkSender = { sender ->
+                        if (sender !in settingsState.magicLinkSenders) {
+                            settingsState = settingsState.copy(
+                                magicLinkSenders = settingsState.magicLinkSenders + sender,
+                            )
+                        }
+                    },
+                    onRemoveMagicLinkSender = { sender ->
+                        settingsState = settingsState.copy(
+                            magicLinkSenders = settingsState.magicLinkSenders.filterNot { it == sender },
+                        )
+                    },
+                    onSaveGmailImapPassword = { password ->
+                        settingsState = settingsState.copy(gmailImapPassword = password)
+                    },
+                    onPermissionClick = {
+                        // External host handles system settings navigation; UI module requests no permissions.
+                    },
+                    onSelectLockTimeout = { option ->
+                        settingsState = settingsState.copy(lockTimeout = option)
+                    },
+                )
+            }
+
             val currentGate by gate.collectAsState()
 
             when (val g = currentGate) {
@@ -111,7 +160,7 @@ class MainActivity : ComponentActivity() {
                         is AppGate.NeedsLogin -> g.error ?: "Koofr login needed."
                         is AppGate.Working -> g.message
                         is AppGate.Error -> g.message
-                        else -> ""
+                        AppGate.Locked, AppGate.Unlocking, AppGate.Ready -> ""
                     },
                 )
             }
