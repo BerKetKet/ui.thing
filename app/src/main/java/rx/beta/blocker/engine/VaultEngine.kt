@@ -136,6 +136,7 @@ class VaultEngine(
      */
     internal suspend fun saveLocked() {
         try {
+            binaryDir.mkdirs() // createTempFile needs the directory to exist
             database.checkVersion()
             database.saveData(
                 cacheFile = File.createTempFile("db_", ".tmp", binaryDir),

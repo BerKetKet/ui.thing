@@ -54,7 +54,7 @@ class FileLocalVaultStore(
  * The base and conflict hashes in plain [SharedPreferences]. These are file
  * hashes only, never secrets (D12), so plain prefs are fine.
  */
-class PrefsSyncStateStore(prefs: SharedPreferences) : SyncStateStore {
+class PrefsSyncStateStore(private val prefs: SharedPreferences) : SyncStateStore {
 
     override var baseHash: String?
         get() = prefs.getString(BASE_HASH_KEY, null)
@@ -111,7 +111,7 @@ class EngineVaultMerger(private val engine: VaultEngine) : VaultMerger {
                 engine.database.mergeData(
                     databaseToMergeStream = stream,
                     databaseToMergeMasterCredential = null, // reuse the open database's key
-                    challengeResponseRetriever = { _, _ -> throw UnsupportedOperationException() },
+                    databaseToMergeChallengeResponseRetriever = { _, _ -> throw UnsupportedOperationException() },
                     limits = engine.limits,
                     progressTaskUpdater = null,
                 )

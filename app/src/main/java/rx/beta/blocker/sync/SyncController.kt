@@ -131,9 +131,8 @@ private class StoredCredentialProvider(
 
     /** Build the per-run provider from the credentials stored right now. */
     fun refresh() {
-        credentialStore.load()?.let { credentials ->
-            koofr = KoofrRestProvider(credentials.appPassword, credentials.mountId)
-        }
+        val credentials = credentialStore.load()
+        koofr = credentials?.let { KoofrRestProvider(it.appPassword, it.mountId) }
     }
 
     private fun delegate(): SyncProvider = koofr ?: throw SyncException.Offline()
