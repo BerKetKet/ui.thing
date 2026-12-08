@@ -5,9 +5,17 @@ import com.kunzisoft.keepass.database.element.Group
 import com.kunzisoft.keepass.database.element.node.NodeIdUUID
 import com.kunzisoft.keepass.model.DatabaseInfo
 import com.kunzisoft.keepass.model.EntryInfo
+import com.kunzisoft.keepass.otp.OtpElement
+import com.kunzisoft.keepass.otp.OtpEntryFields.isOTP
+import com.kunzisoft.keepass.otp.OtpEntryFields.parseOTPUri
+import com.kunzisoft.keepass.otp.OtpTokenType
+import com.kunzisoft.keepass.otp.OtpType
+import com.kunzisoft.keepass.otp.TokenCalculator
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,10 +23,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import vault.ui.EntryDetail
 import vault.ui.EntrySummary
 import vault.ui.IncomingItem
+import vault.ui.InvalidInputException
 import vault.ui.SyncState
 import vault.ui.TotpState
 import vault.ui.VaultRepository
@@ -106,9 +116,8 @@ class KdbxVaultRepository(
      *
      * - Existing entry (id non-blank and found): starts from the entry's CURRENT raw
      *   [EntryInfo] and replaces ONLY title, username, password, url, notes (the card's
-     *   edit rule), so OTP fields, custom fields, attachments, icon, tags, expiry, custom
-     *   data and history survive. `EntryDetail.totpSecret` is IGNORED here on purpose:
-     *   Phase 4 owns that field; editing an entry in Phase 3 must never wipe an OTP setup.
+     *   edit rule) plus the TOTP field (Phase 4 task 2, below), so custom fields,
+     *   attachments, icon, tags, expiry, custom data and history survive.
      *   A changed group string moves the entry (only when the resolved target differs from
      *   its real current path, per entry-rules.md).
      * - New entry (id blank or not found): builds an [EntryInfo] from [entry] and places
@@ -137,6 +146,11 @@ class KdbxVaultRepository(
             dirty = false
         } catch (e: IllegalStateException) {
             throw e // locked: nothing was mutated, no dirty state
+        } catch (e: InvalidInputException) {
+            // Phase 4: rejected input (an impossible TOTP secret, an unparsable URI).
+            // Classification runs before anything is mutated, so the entry is untouched:
+            // no dirty state, and the reason (a fixed sentence) is shown by the UI.
+            throw e
         } catch (e: Exception) {
             // Plan section 5 task 1: the in-memory model already holds the change. Keep it,
             // mark dirty so the next successful save writes everything, and let the fixed
@@ -223,8 +237,8 @@ class KdbxVaultRepository(
 
     /**
      * The edit path: start from the entry's current RAW [EntryInfo] (raw, so OTP and
-     * template fields stay exactly as the engine stored them), replace only the five
-     * editable fields, and write it back through the fork's updateEntry sequence.
+     * template fields stay exactly as the engine stored them), replace only the editable
+     * fields, and write it back through the fork's updateEntry sequence.
      */
     private fun updateExisting(database: DatabaseInfo, existing: Entry, detail: EntryDetail) {
         // Raw info: the card's edit rule. NOT EntryInfo(detail) — that would rebuild the
@@ -235,8 +249,18 @@ class KdbxVaultRepository(
             // Should not happen: the entry was found by id a moment ago under the same mutex.
             throw IOException("Could not save vault")
         }
-        // Only the five editable fields; EntryDetail.totpSecret is ignored in Phase 3
-        // (Phase 4 owns it — an edit must never wipe an OTP setup).
+        // Phase 4: classify the TOTP field BEFORE anything is mutated, so an Invalid
+        // verdict fails the save with nothing changed. currentBase32 is what the read
+        // side shows: the base32 of a TOTP model, or null when the entry has no
+        // displayable TOTP (no OTP, HOTP, or an unparseable arrangement).
+        val currentBase32Chars = currentInfo.otpModel
+            ?.takeIf { it.type == OtpType.TOTP }
+            ?.let { OtpElement(it).getBase32Secret() }
+        val currentBase32 = currentBase32Chars?.let { String(it) }?.takeIf { it.isNotEmpty() }
+        currentBase32Chars?.fill('\u0000') // wipe the temporary copy (constraint 5)
+        val totpVerdict = TotpEdit.classifyOrThrow(detail.totpSecret, currentBase32)
+
+        // Only the six editable fields (Phase 3's five plus totpSecret, Phase 4 task 2).
         val newInfo = currentInfo.apply {
             title = detail.title
             username = detail.username
@@ -244,6 +268,7 @@ class KdbxVaultRepository(
             url = detail.url
             notes = detail.notes
         }
+        applyTotpVerdict(newInfo, totpVerdict)
 
         // The fork: clone the old entry, apply the new info onto the clone.
         val newEntry = database.updateEntry(Entry(existing), newInfo)
@@ -272,19 +297,77 @@ class KdbxVaultRepository(
     }
 
     /**
+     * Phase 4 task 2, applied to the [EntryInfo] that is about to be saved. The verdict
+     * was classified BEFORE any mutation, so by the time this runs it is one of the four
+     * actionable ones.
+     *
+     * - [TotpInput.KeepExisting]: the model is nulled so `saveEntryInfo` does not rebuild
+     *   the `otp` field from it; the raw OTP fields riding in `customFields` (raw = true)
+     *   then pass through to the file byte-identical. Digits, period, algorithm, issuer
+     *   and any legacy `TimeOtp-*` / `HmacOtp-*` fields are untouched.
+     * - [TotpInput.Clear]: the model is nulled AND every raw OTP field is stripped from
+     *   `customFields` (`Field.isOTP()` covers `otp`, `TOTP Seed`, `TOTP Settings` and
+     *   all the `TimeOtp-*` / `HmacOtp-*` variants), so nothing OTP-related survives.
+     * - [TotpInput.OtpAuthUri] / [TotpInput.Base32]: the old raw OTP fields are stripped
+     *   (a stale legacy secret must not linger next to the new one) and the new model is
+     *   set; `saveEntryInfo` then writes it as a fresh `otp` field via `setOtp`.
+     *
+     * Nothing here logs or copies the secret (constraint 1, 5).
+     */
+    private fun applyTotpVerdict(info: EntryInfo, verdict: TotpInput) {
+        when (verdict) {
+            TotpInput.KeepExisting -> info.otpModel = null
+            TotpInput.Clear -> {
+                info.otpModel = null
+                info.customFields.removeAll { it.isOTP() }
+            }
+            is TotpInput.OtpAuthUri -> {
+                val element = parseOTPUri(verdict.uri)
+                if (element == null || element.otpModel.secret == null) {
+                    // The engine's own parser rejected it (or the secret is unusable).
+                    // Fixed sentence; the typed URI is never quoted or logged.
+                    throw InvalidInputException(UNREADABLE_OTP_LINK)
+                }
+                info.customFields.removeAll { it.isOTP() }
+                info.otpModel = element.otpModel
+            }
+            is TotpInput.Base32 -> {
+                val element = try {
+                    OtpElement().apply {
+                        setBase32Secret(verdict.secret.toCharArray())
+                        type = OtpType.TOTP // plan defaults: SHA1, 6 digits, 30 s
+                    }
+                } catch (e: IllegalArgumentException) {
+                    // classifyTotpInput already validated the shape; this is the
+                    // engine disagreeing. Fixed sentence, never the input.
+                    throw InvalidInputException(UNUSABLE_SECRET)
+                }
+                info.customFields.removeAll { it.isOTP() }
+                info.otpModel = element.otpModel
+            }
+            is TotpInput.Invalid ->
+                // Unreachable through classifyOrThrow; kept total for safety.
+                throw InvalidInputException(verdict.reason)
+        }
+    }
+
+    /**
      * The create path: build an [EntryInfo] from [detail] (no TOTP in Phase 3, Phase 4
      * owns otpModel), place it in the group its string means (creating missing groups one
      * by one, D4) and run the AddEntryRunnable sequence.
      */
     private fun createNew(database: DatabaseInfo, detail: EntryDetail) {
+        // Phase 4: a brand-new entry has no existing OTP, so blank means Clear and any
+        // other input is validated the same way, before anything is created.
+        val totpVerdict = TotpEdit.classifyOrThrow(detail.totpSecret, currentBase32 = null)
         val newInfo = EntryInfo().apply {
             title = detail.title
             username = detail.username
             password = detail.password.toCharArray()
             url = detail.url
             notes = detail.notes
-            // otpModel stays null in Phase 3; EntryDetail.totpSecret is Phase 4's business.
         }
+        applyTotpVerdict(newInfo, totpVerdict)
 
         val root = database.rootGroup ?: throw IOException("Could not save vault")
         val rootTitle = root.title
@@ -400,8 +483,61 @@ class KdbxVaultRepository(
         return paths
     }
 
-    /** Phase 1: no TOTP support yet (Phase 4 fills it). */
-    override fun totp(id: String): Flow<TotpState> = emptyFlow()
+    /**
+     * Phase 4 (plan section 6, task 1). Live TOTP for the entry panel.
+     *
+     * The entry's [OtpElement] is read ONCE, inside one [VaultEngine.read], when the flow
+     * starts collecting — so the ticking loop below never touches the engine again and
+     * never blocks on a save or sync. Entries without OTP, and HOTP entries, emit
+     * nothing.
+     *
+     * Each tick reads the clock once and derives both the code and the seconds remaining
+     * from that single read, so the code rolls over exactly when the countdown hits the
+     * boundary (no drift between two separately-computed values). Steam tokens are shown
+     * through the same path, because OtpElement.token handles them; no extra UI.
+     *
+     * Never touches the secret after the initial read: the element holds the decoded
+     * bytes, the token CharArrays are wiped after each use (constraint 5), and nothing
+     * is logged.
+     */
+    override fun totp(id: String): Flow<TotpState> = flow {
+        // Read the element once, under the engine mutex; null means "no code to show".
+        val element: OtpElement? = engine.read { database ->
+            findEntry(database, id)?.let { entry -> entry.getOtpElement() }
+        }
+        if (element == null || element.type != OtpType.TOTP) return@flow
+        // An otp URI whose secret did not parse leaves the element with no secret; there
+        // is no honest code to show for it, so it emits nothing (rather than "000000").
+        if (element.secret == null) return@flow
+
+        while (true) {
+            // ONE clock read per tick: both the code and the seconds remaining derive
+            // from this value, so the code rolls over exactly when the countdown hits
+            // the boundary (the card's rule). Steam has no fixed-time API in the
+            // engine, so it alone uses element.token's own clock read (within
+            // microseconds of `now`; a boundary race there lasts at most one tick).
+            val now = System.currentTimeMillis() / 1000L
+            val period = element.period
+            val digits = element.digits
+            val secondsRemaining = (period - (now % period)).toInt()
+
+            val token: CharArray = when (element.tokenType) {
+                OtpTokenType.STEAM -> element.token
+                else -> TokenCalculator.formatTokenString(
+                    // The engine's fixed-time vector API (the one the RFC 6238 test uses).
+                    TokenCalculator.getTotpRfc6238Token(element.secret, period, now, digits, element.algorithm),
+                    digits,
+                )
+            }
+            val code = String(token)
+            token.fill('\u0000') // wipe the temporary copy (constraint 5)
+            emit(TotpState(code = code, secondsRemaining = secondsRemaining, periodSeconds = period))
+
+            // Wait out the remainder of this second, so the next tick reads the clock
+            // on the next whole second (and delay() is cancellable, so collect stops it).
+            delay((1000L - (System.currentTimeMillis() % 1000L)).coerceAtLeast(1L))
+        }
+    }.flowOn(Dispatchers.Default) // ticking off the main thread (plan task 1)
 
     /**
      * D8: the merged generator. Fully qualified on purpose: inside this class a bare
@@ -426,5 +562,11 @@ class KdbxVaultRepository(
     companion object {
         /** The Recycle Bin's title, exactly as the fork's callers pass it. */
         private const val RECYCLE_BIN_TITLE = "Recycle bin"
+
+        /** Phase 4 fixed sentences: safe to show, never contain the typed input. */
+        private const val UNREADABLE_OTP_LINK =
+            "That link could not be read. Check that it is a complete otpauth link."
+        private const val UNUSABLE_SECRET =
+            "That secret could not be used. Check it for typos."
     }
 }

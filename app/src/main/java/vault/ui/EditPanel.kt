@@ -196,8 +196,9 @@ fun EditPanel(
                     value = totpSecret,
                     onValueChange = { totpSecret = it },
                     label = "TOTP secret",
-                    placeholder = "Base32 secret",
+                    placeholder = "Base32 secret or otpauth link",
                     monospace = true,
+                    masked = true, // never echoed in clear text (Phase 4 task; no logging either way)
                     tag = "edit_totp_input",
                 )
 

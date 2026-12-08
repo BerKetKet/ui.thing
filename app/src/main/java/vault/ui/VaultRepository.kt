@@ -39,6 +39,18 @@ data class TotpState(
     val periodSeconds: Int = 30,
 )
 
+/**
+ * Phase 4 (plan section 6, task 2): a save rejected because of what the user typed (for
+ * example an impossible TOTP secret). Unlike any other failure, its [message] is safe to
+ * show: it is one of a few fixed sentences from the pure rules (`classifyTotpInput`) and
+ * never contains the typed text or any stored value. Every other save failure keeps
+ * showing the fixed "Could not save".
+ *
+ * The engine layer throws this type (it may subclass it) so the UI can distinguish a
+ * rejected input from a failed write without importing engine code (constraint 3).
+ */
+class InvalidInputException(message: String) : Exception(message)
+
 sealed interface SyncState {
     val text: String
 
