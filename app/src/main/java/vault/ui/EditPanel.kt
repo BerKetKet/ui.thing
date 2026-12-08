@@ -53,6 +53,8 @@ fun EditPanel(
     modifier: Modifier = Modifier,
     /** Phase 3 (plan section 5, task 3): plain-text failure line; null when the last try succeeded. */
     error: String? = null,
+    /** True while a save or delete is running: buttons show "Saving..." and ignore taps. */
+    busy: Boolean = false,
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -273,15 +275,16 @@ fun EditPanel(
                     VaultActionButton(
                         label = "Delete",
                         style = ButtonStyle.Danger,
+                        enabled = !busy,
                         onClick = { onDelete(initialEntry.id) },
                         tag = "edit_delete_button",
                         modifier = Modifier.weight(1f),
                     )
                 }
                 VaultActionButton(
-                    label = "Save",
+                    label = if (busy) "Saving..." else "Save",
                     style = ButtonStyle.Accent,
-                    enabled = canSave,
+                    enabled = canSave && !busy,
                     onClick = {
                         onSave(
                             EntryDetail(

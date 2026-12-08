@@ -41,6 +41,8 @@ fun VaultRoot(
     // panel. Fixed text only: exception text is never shown (the engine throws fixed
     // text anyway; this is the UI's own guard).
     var editError by remember { mutableStateOf<String?>(null) }
+    // True while a save or delete runs: a second tap must not create a second copy.
+    var editBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(repository) {
         repository.incoming.collect { item ->
@@ -122,6 +124,8 @@ fun VaultRoot(
                         existingGroups = existingGroups,
                         onGeneratePassword = { repository.generatePassword(DEFAULT_GENERATED_PASSWORD_LENGTH) },
                         onSave = { updated ->
+                            if (editBusy) return@EditPanel
+                            editBusy = true
                             editError = null
                             coroutineScope.launch {
                                 // Phase 3 (plan section 5, task 3): close only on success;
@@ -131,10 +135,14 @@ fun VaultRoot(
                                     overlay = PanelOverlay.None
                                 } catch (e: Exception) {
                                     editError = COULD_NOT_SAVE
+                                } finally {
+                                    editBusy = false
                                 }
                             }
                         },
                         onDelete = { id ->
+                            if (editBusy) return@EditPanel
+                            editBusy = true
                             editError = null
                             coroutineScope.launch {
                                 try {
@@ -142,6 +150,8 @@ fun VaultRoot(
                                     overlay = PanelOverlay.None
                                 } catch (e: Exception) {
                                     editError = COULD_NOT_SAVE
+                                } finally {
+                                    editBusy = false
                                 }
                             }
                         },
@@ -154,6 +164,7 @@ fun VaultRoot(
                             }
                         },
                         error = editError,
+                        busy = editBusy,
                     )
                 }
             }
