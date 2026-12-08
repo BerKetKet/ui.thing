@@ -14,5 +14,6 @@ Ledger of what is merged into `de-google`, kept by the reviewer. Task reports li
 | Phase 1: `UnlockScreen.kt`, `LimitsProvider.kt`, `VaultEngine.kt`, `EntryMapper.kt` | `vault/ui/`, `engine/`, reports `unlock-screen.md`, `phase-1-engine.md` | Merged, reviewed against the engine source, NOT yet compiled. |
 | Phase 1: `KdbxVaultRepository`, `MainActivity` wiring | `engine/KdbxVaultRepository.kt`, `MainActivity.kt`, report `phase-1-wiring.md` | Merged after review (3 compile or runtime defects fixed by the reviewer). Gradle build and unit tests pass. |
 | Phase 1: device test with a throwaway vault | n/a | DONE 2026-12-08: unlock, wrong password, real entries, recycle bin hidden, group chips, copy, lock and rotation all behave on the owner's phone (KDBX 4, Argon2, password only). TOTP and edit are Phases 3 and 4. |
+| Phase 2A: Koofr connection (`koofr/`: account, test path D20, credential store, login, REST provider) + Retrofit 3.0.0, INTERNET permission | `koofr/`, report `phase-2a-koofr.md` | Merged after review (catalog regression reverted). Awaiting Gradle build. Not wired to anything yet (2B, 2C). |
 | Phases 2 to 5 | n/a | Not started. |
 
