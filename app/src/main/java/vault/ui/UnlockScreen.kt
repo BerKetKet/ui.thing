@@ -1,5 +1,9 @@
 package vault.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
+    FollowSystemPaper()
     val unlocking = gate == AppGate.Unlocking
     val lockError = (gate as? AppGate.Locked)?.error
 
@@ -80,7 +85,7 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VaultColors.Background)
+            .washi(seed = "unlock")
             .systemBarsPadding(),
     ) {
         Column(
@@ -94,7 +99,7 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
                     color = VaultColors.Text,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
             )
             Spacer(Modifier.height(16.dp))
@@ -113,7 +118,7 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
                         style = TextStyle(
                             color = VaultColors.TextSecondary,
                             fontSize = 15.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                     )
                 }
@@ -135,7 +140,7 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
                     textStyle = TextStyle(
                         color = VaultColors.Text,
                         fontSize = 15.sp,
-                        fontFamily = FontFamily.Default,
+                        fontFamily = FontFamily.Serif,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -148,23 +153,29 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
                     style = TextStyle(
                         color = VaultColors.Danger,
                         fontSize = 13.sp,
-                        fontFamily = FontFamily.Default,
+                        fontFamily = FontFamily.Serif,
                     ),
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }
         }
-        VaultActionButton(
-            label = if (unlocking) "Unlocking..." else "Unlock",
-            onClick = { tryUnlock() },
-            style = ButtonStyle.Accent,
-            enabled = !unlocking,
+        // Hanko seal: the one use of vermilion.
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-                .fillMaxWidth(),
-        )
+                .padding(bottom = 24.dp)
+                .size(88.dp)
+                .background(VaultColors.Seal.copy(alpha = if (unlocking) 0.5f else 1f), RoundedCornerShape(14.dp))
+                .semantics { contentDescription = "Unlock" }
+                .noRippleClickable(onClick = { if (!unlocking) tryUnlock() }),
+        ) {
+            BasicText(
+                text = "開",
+                style = TextStyle(color = Color(0xFFF7F3EA), fontSize = 40.sp, fontFamily = FontFamily.Serif),
+            )
+        }
     }
 }

@@ -82,7 +82,7 @@ fun KoofrLoginPanel(error: String?, onConnect: (CharArray) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VaultColors.Background)
+            .washi(seed = "login")
             .systemBarsPadding(),
     ) {
         Column(
@@ -96,7 +96,7 @@ fun KoofrLoginPanel(error: String?, onConnect: (CharArray) -> Unit) {
                     color = VaultColors.Text,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
             )
             Spacer(Modifier.height(16.dp))
@@ -115,7 +115,7 @@ fun KoofrLoginPanel(error: String?, onConnect: (CharArray) -> Unit) {
                         style = TextStyle(
                             color = VaultColors.TextSecondary,
                             fontSize = 15.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                     )
                 }
@@ -136,7 +136,7 @@ fun KoofrLoginPanel(error: String?, onConnect: (CharArray) -> Unit) {
                     textStyle = TextStyle(
                         color = VaultColors.Text,
                         fontSize = 15.sp,
-                        fontFamily = FontFamily.Default,
+                        fontFamily = FontFamily.Serif,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -149,7 +149,7 @@ fun KoofrLoginPanel(error: String?, onConnect: (CharArray) -> Unit) {
                     style = TextStyle(
                         color = VaultColors.Danger,
                         fontSize = 13.sp,
-                        fontFamily = FontFamily.Default,
+                        fontFamily = FontFamily.Serif,
                     ),
                     modifier = Modifier.padding(top = 10.dp),
                 )

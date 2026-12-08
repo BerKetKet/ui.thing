@@ -5,24 +5,14 @@ The UI talks to the engine through `VaultRepository` and uses fake data until it
 
 ## Principles
 - One home screen. Everything else floats over it as a panel. Anything is reachable in two taps.
-- No animation anywhere: no transitions, no animated progress, no ripple effects. The TOTP countdown is plain text.
-- Very light: Compose foundation only (no bundled Material widgets), system font, no images, no extra dependencies.
+- Kami (paper). Motion only answers an action or shows time running out; secrets never wait for an animation.
+- Compose foundation and its animation APIs only (no Material, no ripples, no new dependencies). Texture is drawn in code.
+- Serif type.
 - Controls live in the bottom thumb zone.
 - Secrets: FLAG_SECURE on every window, clipboard marked sensitive and cleared after 30 s, nothing secret ever logged.
 
 ## Look
-Near-black, one accent color, dark only. OLED-friendly.
-
-| Role | Color |
-|---|---|
-| Background | `#0A0A0A` |
-| Panel and chips | `#161616` |
-| Divider | `#262626` |
-| Text | `#E8E8E8` |
-| Secondary text | `#8C8C8C` |
-| Accent (amber) | `#FFB84D`, text on accent `#1A1200` |
-| Danger | `#FF6B6B` |
-| Scrim | black at about 60% alpha |
+Washi follows the system theme: kinari by day, konshi (indigo and gold) by night; values in `Colors.kt`. Vermilion is only the unlock seal. Each entry sheet has fibres seeded from its id.
 
 ## Home
 - Flat, searchable list of entries (title and username), full screen.

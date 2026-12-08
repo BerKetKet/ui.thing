@@ -17,6 +17,10 @@ android {
   }
 
   buildTypes {
+    debug {
+      // ui/kami only: installs beside the main app. Drop before merging.
+      applicationIdSuffix = ".kami"
+    }
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

@@ -86,7 +86,7 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(VaultColors.Background)
+            .washi(seed = "settings")
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -120,7 +120,7 @@ fun SettingsScreen(
                     color = VaultColors.Text,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
                 modifier = Modifier.padding(start = 6.dp),
             )
@@ -153,7 +153,7 @@ fun SettingsScreen(
                         style = TextStyle(
                             color = VaultColors.Text,
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -175,7 +175,7 @@ fun SettingsScreen(
                     style = TextStyle(
                         color = VaultColors.TextSecondary,
                         fontSize = 13.sp,
-                        fontFamily = FontFamily.Default,
+                        fontFamily = FontFamily.Serif,
                     ),
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
@@ -222,7 +222,7 @@ fun SettingsScreen(
                         style = TextStyle(
                             color = VaultColors.TextSecondary,
                             fontSize = 13.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
@@ -241,7 +241,7 @@ fun SettingsScreen(
                                 style = TextStyle(
                                     color = VaultColors.Text,
                                     fontSize = 14.sp,
-                                    fontFamily = FontFamily.Default,
+                                    fontFamily = FontFamily.Serif,
                                 ),
                                 modifier = Modifier.weight(1f),
                             )
@@ -263,7 +263,7 @@ fun SettingsScreen(
                                         color = VaultColors.Danger,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        fontFamily = FontFamily.Default,
+                                        fontFamily = FontFamily.Serif,
                                     ),
                                 )
                             }
@@ -351,7 +351,7 @@ fun SettingsScreen(
                             style = TextStyle(
                                 color = VaultColors.Text,
                                 fontSize = 14.sp,
-                                fontFamily = FontFamily.Default,
+                                fontFamily = FontFamily.Serif,
                             ),
                             modifier = Modifier.weight(1f),
                         )
@@ -360,7 +360,7 @@ fun SettingsScreen(
                             style = TextStyle(
                                 color = VaultColors.TextSecondary,
                                 fontSize = 13.sp,
-                                fontFamily = FontFamily.Default,
+                                fontFamily = FontFamily.Serif,
                             ),
                         )
                     }
@@ -403,7 +403,7 @@ fun SettingsScreen(
                                     color = if (selected) VaultColors.TextOnAccent else VaultColors.Text,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontFamily = FontFamily.Default,
+                                    fontFamily = FontFamily.Serif,
                                 ),
                             )
                         }
@@ -424,7 +424,7 @@ private fun SettingsSectionHeader(title: String) {
             color = VaultColors.TextSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Default,
+            fontFamily = FontFamily.Serif,
         ),
         modifier = Modifier.padding(bottom = 4.dp),
     )

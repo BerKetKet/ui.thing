@@ -140,7 +140,7 @@ internal fun VaultActionButton(
                 color = textColor,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Default,
+                fontFamily = FontFamily.Serif,
             ),
         )
     }
@@ -172,7 +172,7 @@ internal fun VaultTextField(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
                 modifier = Modifier.padding(bottom = 6.dp),
             )
@@ -192,7 +192,7 @@ internal fun VaultTextField(
                     style = TextStyle(
                         color = VaultColors.TextSecondary,
                         fontSize = 15.sp,
-                        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Serif,
                     ),
                 )
             }
@@ -207,7 +207,7 @@ internal fun VaultTextField(
                 textStyle = TextStyle(
                     color = VaultColors.Text,
                     fontSize = 15.sp,
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Serif,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

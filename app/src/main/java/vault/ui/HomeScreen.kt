@@ -83,7 +83,7 @@ fun HomeScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VaultColors.Background),
+            .washi(seed = "home"),
     ) {
         Column(
             modifier = Modifier
@@ -109,7 +109,7 @@ fun HomeScreen(
                         style = TextStyle(
                             color = VaultColors.TextSecondary,
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                     )
                 }
@@ -201,7 +201,7 @@ private fun GroupChipRow(
                         color = if (selected) VaultColors.TextOnAccent else VaultColors.Text,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        fontFamily = FontFamily.Default,
+                        fontFamily = FontFamily.Serif,
                     ),
                 )
             }
@@ -231,7 +231,7 @@ private fun EntryRow(
                 color = VaultColors.Text,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Default,
+                fontFamily = FontFamily.Serif,
             ),
         )
         if (entry.username.isNotBlank()) {
@@ -243,7 +243,7 @@ private fun EntryRow(
                 style = TextStyle(
                     color = VaultColors.TextSecondary,
                     fontSize = 13.sp,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
             )
         }
@@ -274,7 +274,7 @@ private fun BottomThumbControls(
             style = TextStyle(
                 color = syncColor,
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Default,
+                fontFamily = FontFamily.Serif,
             ),
             modifier = Modifier
                 .padding(start = 6.dp)
@@ -311,7 +311,7 @@ private fun BottomThumbControls(
                             style = TextStyle(
                                 color = VaultColors.TextSecondary,
                                 fontSize = 14.sp,
-                                fontFamily = FontFamily.Default,
+                                fontFamily = FontFamily.Serif,
                             ),
                         )
                     }
@@ -323,7 +323,7 @@ private fun BottomThumbControls(
                         textStyle = TextStyle(
                             color = VaultColors.Text,
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()

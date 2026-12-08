@@ -1,5 +1,6 @@
 package vault.ui
 
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,9 +55,12 @@ fun EntryPanel(
     var passwordVisible by remember(entry.id) { mutableStateOf(false) }
     var copiedLabel by remember(entry.id) { mutableStateOf<String?>(null) }
 
+    var copies by remember(entry.id) { mutableStateOf(0) }
+
     fun copyField(label: String, value: String) {
         if (value.isEmpty()) return
         onCopy(label, value)
+        copies++
         copiedLabel = label
     }
 
@@ -77,7 +81,9 @@ fun EntryPanel(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .background(VaultColors.Panel, panelShape)
+                .unfold(entry.id)
+                .clip(panelShape)
+                .washi(VaultColors.Panel, entry.id)
                 .border(1.dp, VaultColors.Divider, panelShape)
                 .noRippleClickable(onClick = {})
                 .padding(16.dp)
@@ -96,7 +102,7 @@ fun EntryPanel(
                             color = VaultColors.Text,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -105,7 +111,7 @@ fun EntryPanel(
                         style = TextStyle(
                             color = if (copiedLabel != null) VaultColors.Accent else VaultColors.TextSecondary,
                             fontSize = 12.sp,
-                            fontFamily = FontFamily.Default,
+                            fontFamily = FontFamily.Serif,
                         ),
                         modifier = Modifier.testTag("entry_panel_status"),
                     )
@@ -157,11 +163,14 @@ fun EntryPanel(
                 )
                 VaultDivider()
 
+                InkBloom(copies)
+
                 if (entry.totpSecret.isNotBlank() && totp != null && totp.code.isNotBlank()) {
                     TotpCopyField(
                         totp = totp,
                         onCopyTotp = { copyField("TOTP", totp.code) },
                     )
+                    InkStroke(totp.secondsRemaining.toFloat() / totp.periodSeconds.coerceAtLeast(1))
                     VaultDivider()
                 }
 
@@ -238,7 +247,7 @@ private fun TapToCopyField(
             style = TextStyle(
                 color = VaultColors.TextSecondary,
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Default,
+                fontFamily = FontFamily.Serif,
             ),
         )
         Spacer(modifier = Modifier.height(4.dp))
@@ -247,7 +256,7 @@ private fun TapToCopyField(
             style = TextStyle(
                 color = VaultColors.Text,
                 fontSize = 15.sp,
-                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Serif,
             ),
         )
     }
@@ -283,7 +292,7 @@ private fun PasswordCopyField(
                 style = TextStyle(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
             )
             Spacer(modifier = Modifier.height(4.dp))
@@ -315,7 +324,7 @@ private fun PasswordCopyField(
                     color = VaultColors.Accent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
             )
         }
@@ -353,7 +362,7 @@ private fun TotpCopyField(
                 style = TextStyle(
                     color = VaultColors.TextSecondary,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Default,
+                    fontFamily = FontFamily.Serif,
                 ),
             )
             Spacer(modifier = Modifier.height(4.dp))

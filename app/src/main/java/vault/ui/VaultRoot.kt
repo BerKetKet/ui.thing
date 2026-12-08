@@ -34,6 +34,8 @@ fun VaultRoot(
     val syncState by repository.syncState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
 
+    FollowSystemPaper()
+    var opened by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<PanelOverlay>(PanelOverlay.None) }
     var incomingItems by remember { mutableStateOf<List<IncomingItem>>(emptyList()) }
@@ -174,6 +176,7 @@ fun VaultRoot(
                 }
             }
         }
+        if (!opened) ShojiOpen { opened = true }
     }
 }
 
