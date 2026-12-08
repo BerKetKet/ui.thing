@@ -109,8 +109,10 @@ class VaultEngine(
      * result. The repository calls this for every read, so reads queue with unlock/lock
      * (constraint 6) and never see a half-open database.
      */
-    suspend fun <T> read(block: (DatabaseInfo) -> T): T? = mutex.withLock {
-        if (!database.loaded) null else block(database)
+    suspend fun <T> read(block: (DatabaseInfo) -> T): T? = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            if (!database.loaded) null else block(database)
+        }
     }
 
     /**
@@ -120,8 +122,10 @@ class VaultEngine(
      * half-written vault. On any failure the real file is untouched and
      * `IOException("Could not save vault")` (fixed text) is thrown.
      */
-    suspend fun save() = mutex.withLock {
-        saveLocked()
+    suspend fun save() = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            saveLocked()
+        }
     }
 
     /**
@@ -181,10 +185,15 @@ class VaultEngine(
      * fails. The in-memory model then holds the un-persisted change and the caller keeps
      * it (Phase 3's rule: never roll back by reloading).
      */
-    suspend fun <T> write(block: (DatabaseInfo) -> T): T = mutex.withLock {
-        if (!database.loaded) throw IllegalStateException("Vault is locked")
-        val result = block(database)
-        saveLocked()
-        result
+    suspend fun <T> write(block: (DatabaseInfo) -> T): T = withContext(Dispatchers.Default) {
+        // Off the main thread: saveLocked runs the KDF (Argon2) and encrypts the whole
+        // vault, which can take seconds and froze the UI ("not responding") when it ran on
+        // the caller's thread (the UI's coroutine scope is the main thread).
+        mutex.withLock {
+            if (!database.loaded) throw IllegalStateException("Vault is locked")
+            val result = block(database)
+            saveLocked()
+            result
+        }
     }
 }
