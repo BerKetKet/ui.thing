@@ -62,7 +62,9 @@ private interface KoofrApi {
  * `overwriteIfHash` so a changed remote file gives 409; `create` never overwrites (400 over an
  * existing file maps to [SyncException.AlreadyExists]) and ensures the folder first; the file hash
  * Koofr reports is MD5. Nothing here logs, and every [SyncException] subtype carries fixed text: no
- * URL, body or other network text can reach an exception.
+ * URL, body or other network text can reach an exception. Unlike the fork, a transport failure
+ * (no network, unreachable server) becomes [SyncException.Offline] instead of a raw IOException,
+ * because the [SyncProvider] contract allows only [SyncException] subtypes to escape.
  */
 class KoofrRestProvider(
     appPassword: String,
@@ -90,6 +92,8 @@ class KoofrRestProvider(
         request { api.list(mountId, folderOf(path)).files.firstOrNull { it.name == nameOf(path) }?.hash }
     } catch (e: HttpException) {
         if (e.code() == 404) null else throw e
+    } catch (e: java.io.IOException) {
+        throw SyncException.Offline()
     }
 
     private suspend fun ensureFolder(folder: String) {
@@ -107,8 +111,8 @@ class KoofrRestProvider(
         val body = bytes.toRequestBody("application/octet-stream".toMediaType())
         val part = MultipartBody.Part.createFormData("file", nameOf(path), body)
         return try {
-            // A 2xx without a hash never happens with info=true; Offline makes the coordinator
-            // retry and converge on the true remote state instead of reporting a wrong condition.
+            // info=true promises the MD5; if Koofr still sent no hash the upload's result is
+            // unknown, so Offline (retry later, re-reading the true remote state) is the safe call.
             request { api.create(mountId, folderOf(path), nameOf(path), part).hash ?: throw SyncException.Offline() }
         } catch (e: HttpException) {
             if (e.code() == 400 && remoteVersion(path) != null) throw SyncException.AlreadyExists()
@@ -136,5 +140,7 @@ class KoofrRestProvider(
             429 -> SyncException.RateLimited()
             else -> e
         }
+    } catch (e: java.io.IOException) {
+        throw SyncException.Offline()
     }
 }
