@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun KoofrLoginPanel(error: String?, onConnect: (CharArray) -> Unit) {
+    FollowSystemPaper()
     // Best effort to keep the secret out of Strings: the only CharArray we hand over and
     // then fill with zeros.
     var secret by remember { mutableStateOf(CharArray(0)) }
