@@ -58,6 +58,7 @@ data class SettingsUiState(
 
 data class SettingsCallbacks(
     val onKoofrAction: () -> Unit,
+    val onKoofrResetPassword: () -> Unit,
     val onAddMagicLinkSender: (String) -> Unit,
     val onRemoveMagicLinkSender: (String) -> Unit,
     val onSaveGmailImapPassword: (String) -> Unit,
@@ -79,6 +80,8 @@ fun SettingsScreen(
     var imapPasswordInput by remember(state.gmailImapPassword) {
         mutableStateOf(state.gmailImapPassword)
     }
+    // "Change Koofr app password" confirm step: the button turns into Cancel/Confirm.
+    var confirmResetKoofr by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -162,6 +165,50 @@ fun SettingsScreen(
                         onClick = callbacks.onKoofrAction,
                         tag = "settings_koofr_action",
                     )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsSectionHeader("Change Koofr app password")
+                Spacer(modifier = Modifier.height(4.dp))
+                BasicText(
+                    text = "Asks for a new Koofr app password. The vault on this device is kept.",
+                    style = TextStyle(
+                        color = VaultColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                if (!confirmResetKoofr) {
+                    VaultActionButton(
+                        label = "Change password",
+                        onClick = { confirmResetKoofr = true },
+                        style = ButtonStyle.Danger,
+                        tag = "settings_koofr_reset",
+                    )
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        VaultActionButton(
+                            label = "Cancel",
+                            onClick = { confirmResetKoofr = false },
+                            style = ButtonStyle.Secondary,
+                            modifier = Modifier.weight(1f),
+                            tag = "settings_koofr_reset_cancel",
+                        )
+                        VaultActionButton(
+                            label = "Confirm",
+                            onClick = {
+                                confirmResetKoofr = false
+                                callbacks.onKoofrResetPassword()
+                            },
+                            style = ButtonStyle.Danger,
+                            modifier = Modifier.weight(1f),
+                            tag = "settings_koofr_reset_confirm",
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
