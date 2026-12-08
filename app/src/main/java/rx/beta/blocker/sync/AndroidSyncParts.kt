@@ -1,19 +1,20 @@
 package rx.beta.blocker.sync
 
 import android.content.SharedPreferences
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import rx.beta.blocker.engine.VaultEngine
-import java.io.ByteArrayInputStream
 
 /**
  * The Android implementations of the four ports [SyncCoordinator] consumes
  * (Phase 2 task 4). No UI, no logging, and no second lock: everything that
  * touches the open [VaultEngine] goes through the engine's own mutex.
  */
+
 /**
  * The local vault file on Android: `filesDir/master.keepass.kdbx` with the temp
  * file `filesDir/master.tmp` beside it (D12), so the coordinator's download
@@ -94,9 +95,10 @@ class SystemSyncClock : SyncClock {
 /**
  * The engine side of a merge (D5): the vault must be open in memory because
  * `Database.mergeData` copies the key from the open database when
- * `databaseToMergeMasterCredential` is null. The engine's public `save()` runs
- * the write under the same mutex this merger takes for the merge, so there is
- * no second lock and no interleaving save.
+ * `databaseToMergeMasterCredential` is null. The merge and its save run under
+ * ONE acquisition of the engine mutex ([VaultEngine.mergeLocked]); the block
+ * only merges, the save runs after it, so the vault is encrypted and written
+ * exactly once per merge.
  */
 class EngineVaultMerger(private val engine: VaultEngine) : VaultMerger {
 
@@ -114,7 +116,6 @@ class EngineVaultMerger(private val engine: VaultEngine) : VaultMerger {
                     progressTaskUpdater = null,
                 )
             }
-            engine.saveLocked()
         }
     }
 }
