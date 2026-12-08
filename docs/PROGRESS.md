@@ -12,7 +12,7 @@ Ledger of what is merged into `de-google`, kept by the reviewer. Task reports li
 | Aegis parse, plan, OTP mapping | `importer/`, report `pure-logic-foundations.md` | Merged, review fixes done (D14 ext., D16, strictness, speed, `OtpPresence`). Picker, Settings row and engine apply step still open. Callers must use `ExistingEntry.fromFieldNames(...)`. |
 | Adversarial review | 7 `*ReviewTest` files, report `review-pure-code.md` | Merged. All bug tests now active and passing. |
 | Phase 1: `UnlockScreen.kt`, `LimitsProvider.kt`, `VaultEngine.kt`, `EntryMapper.kt` | `vault/ui/`, `engine/`, reports `unlock-screen.md`, `phase-1-engine.md` | Merged, reviewed against the engine source, NOT yet compiled. |
-| Phase 1: `KdbxVaultRepository`, `MainActivity` wiring | `engine/KdbxVaultRepository.kt`, `MainActivity.kt`, report `phase-1-wiring.md` | Merged after review (3 compile or runtime defects fixed by the reviewer). Awaiting the first Gradle build. |
-| Phase 1: device test with a throwaway vault | n/a | Next. |
+| Phase 1: `KdbxVaultRepository`, `MainActivity` wiring | `engine/KdbxVaultRepository.kt`, `MainActivity.kt`, report `phase-1-wiring.md` | Merged after review (3 compile or runtime defects fixed by the reviewer). Gradle build and unit tests pass. |
+| Phase 1: device test with a throwaway vault | n/a | DONE 2026-12-08: unlock, wrong password, real entries, recycle bin hidden, group chips, copy, lock and rotation all behave on the owner's phone (KDBX 4, Argon2, password only). TOTP and edit are Phases 3 and 4. |
 | Phases 2 to 5 | n/a | Not started. |
 
