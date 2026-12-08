@@ -142,6 +142,9 @@ class KdbxVaultRepository(
             // mark dirty so the next successful save writes everything, and let the fixed
             // IOException("Could not save vault") from saveLocked escape (never reload).
             dirty = true
+            // TEMP DIAGNOSTIC (remove after the save bug is found): class name and top
+            // stack frame only, never the message (messages could carry user text).
+            android.util.Log.w("DigitalisDiag", "save failed: " + e.javaClass.name + " at " + e.stackTrace.take(4).joinToString(" | "))
             throw e
         }
         refreshEntries()
