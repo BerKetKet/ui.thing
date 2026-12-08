@@ -9,6 +9,7 @@ import okhttp3.ResponseBody
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Multipart
 import retrofit2.http.POST
@@ -59,9 +60,9 @@ private interface KoofrApi {
  * Ported with the fork's HTTP behavior kept identical: Basic auth with [KoofrAccount.EMAIL] and the
  * stored app password, base `https://app.koofr.net/`; `remoteVersion` null on 404; `upload` uses
  * `overwriteIfHash` so a changed remote file gives 409; `create` never overwrites (400 over an
- * existing file) and ensures the folder first; the file hash Koofr reports is MD5. Nothing here logs,
- * and every [SyncException] subtype carries fixed text: no URL, body or other network text can reach
- * an exception.
+ * existing file maps to [SyncException.AlreadyExists]) and ensures the folder first; the file hash
+ * Koofr reports is MD5. Nothing here logs, and every [SyncException] subtype carries fixed text: no
+ * URL, body or other network text can reach an exception.
  */
 class KoofrRestProvider(
     appPassword: String,
@@ -86,7 +87,7 @@ class KoofrRestProvider(
 
     /** null means the file is definitely not there. Other failures throw. */
     override suspend fun remoteVersion(path: String): String? = try {
-        api.list(mountId, folderOf(path)).files.firstOrNull { it.name == nameOf(path) }?.hash
+        request { api.list(mountId, folderOf(path)).files.firstOrNull { it.name == nameOf(path) }?.hash }
     } catch (e: HttpException) {
         if (e.code() == 404) null else throw e
     }
@@ -94,10 +95,10 @@ class KoofrRestProvider(
     private suspend fun ensureFolder(folder: String) {
         if (folder == "/") return
         try {
-            api.list(mountId, folder)
+            request { api.list(mountId, folder) }
         } catch (e: HttpException) {
             if (e.code() != 404) throw e
-            api.newFolder(mountId, folderOf(folder), KoofrNewFolder(nameOf(folder))).close()
+            request { api.newFolder(mountId, folderOf(folder), KoofrNewFolder(nameOf(folder))).close() }
         }
     }
 
@@ -106,23 +107,24 @@ class KoofrRestProvider(
         val body = bytes.toRequestBody("application/octet-stream".toMediaType())
         val part = MultipartBody.Part.createFormData("file", nameOf(path), body)
         return try {
-            api.create(mountId, folderOf(path), nameOf(path), part).hash
-                ?: throw SyncException.AlreadyExists()
+            // A 2xx without a hash never happens with info=true; Offline makes the coordinator
+            // retry and converge on the true remote state instead of reporting a wrong condition.
+            request { api.create(mountId, folderOf(path), nameOf(path), part).hash ?: throw SyncException.Offline() }
         } catch (e: HttpException) {
             if (e.code() == 400 && remoteVersion(path) != null) throw SyncException.AlreadyExists()
             throw e
         }
     }
 
-    override suspend fun download(path: String): ByteArray = api.download(mountId, path).use { it.bytes() }
+    override suspend fun download(path: String): ByteArray = request {
+        api.download(mountId, path).use { it.bytes() }
+    }
 
-    override suspend fun upload(path: String, bytes: ByteArray, expectedVersion: String): String = api.upload(
-        mountId, folderOf(path), nameOf(path), expectedVersion, partOf(path, bytes)
-    ).hash ?: throw SyncException.AlreadyExists()
-
-    private fun partOf(path: String, bytes: ByteArray): MultipartBody.Part {
+    override suspend fun upload(path: String, bytes: ByteArray, expectedVersion: String): String = request {
         val body = bytes.toRequestBody("application/octet-stream".toMediaType())
-        return MultipartBody.Part.createFormData("file", nameOf(path), body)
+        val part = MultipartBody.Part.createFormData("file", nameOf(path), body)
+        api.upload(mountId, folderOf(path), nameOf(path), expectedVersion, part).hash
+            ?: throw SyncException.Offline()
     }
 
     private suspend fun <T> request(block: suspend () -> T): T = try {
