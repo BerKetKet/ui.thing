@@ -1,0 +1,88 @@
+package rx.beta.blocker.engine
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import vault.ui.EntryDetail
+import vault.ui.EntrySummary
+import vault.ui.SyncState
+import vault.ui.TotpState
+import vault.ui.VaultRepository
+
+/**
+ * Phase 1 task 5: the real [VaultRepository] on top of [VaultEngine] and [EntryMapper].
+ * Reads go through [VaultEngine.read] so they queue with unlock/lock under the engine's
+ * single mutex (constraint 6); `save`/`delete` wait for Phase 3; TOTP and sync wait for
+ * Phase 2/4. No logging, and no password ever stored.
+ */
+class KdbxVaultRepository(
+    private val engine: VaultEngine,
+    private val scope: CoroutineScope,
+) : VaultRepository {
+
+    private val _entries = MutableStateFlow<List<EntrySummary>>(emptyList())
+
+    override val entries: StateFlow<List<EntrySummary>> = _entries
+
+    /** Phase 1 has no Koofr connection yet: the only honest sync state is local-only offline. */
+    private val _syncState = MutableStateFlow<SyncState>(SyncState.Offline("Local only"))
+    override val syncState: StateFlow<SyncState> = _syncState
+
+    /** Nothing arrives from the outside world in Phase 1. */
+    override val incoming: Flow<IncomingItem> = emptyFlow()
+
+    /** One-shot lock notifications for the host activity, so it can move the gate to Locked. */
+    private val _lockEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val lockEvents: SharedFlow<Unit> = _lockEvents
+
+    /**
+     * Extra member (not in the interface, per the plan): unlock and then refresh the list.
+     * The caller owns [password] and zeroes its copy.
+     */
+    suspend fun unlock(password: CharArray): VaultEngine.UnlockResult {
+        val result = engine.unlock(password)
+        if (result == VaultEngine.UnlockResult.Ok) refreshEntries()
+        return result
+    }
+
+    /** Rebuild the entry list from the open database; empty when it is not open. */
+    private suspend fun refreshEntries() {
+        _entries.value = engine.read { EntryMapper.summaries(it) } ?: emptyList()
+    }
+
+    override fun entry(id: String): Flow<EntryDetail?> = flow {
+        emit(engine.read { EntryMapper.detail(it, id) })
+    }
+
+    override suspend fun save(entry: EntryDetail) {
+        throw UnsupportedOperationException("Phase 3")
+    }
+
+    override suspend fun delete(id: String) {
+        throw UnsupportedOperationException("Phase 3")
+    }
+
+    /** Phase 1: no TOTP support yet (Phase 4 fills it). */
+    override fun totp(id: String): Flow<TotpState> = emptyFlow()
+
+    /** D8: the merged generator. */
+    override fun generatePassword(length: Int): String = generatePassword(length)
+
+    /**
+     * Non-suspending by the interface. Clears the list immediately (so the UI empties at
+     * once), then closes the engine in the scope, then tells the host the vault is locked.
+     */
+    override fun lock() {
+        _entries.value = emptyList()
+        scope.launch {
+            engine.lock()
+            _lockEvents.tryEmit(Unit)
+        }
+    }
+}

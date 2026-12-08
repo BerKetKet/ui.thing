@@ -90,4 +90,14 @@ class VaultEngine(
     suspend fun lock() = mutex.withLock {
         database.clearAndClose(binaryDir)
     }
+
+    /**
+     * Read-side hook for Phase 1 task 5: takes the engine mutex, returns null when the
+     * database is not open, otherwise runs [block] on the open database and returns its
+     * result. The repository calls this for every read, so reads queue with unlock/lock
+     * (constraint 6) and never see a half-open database.
+     */
+    suspend fun <T> read(block: (DatabaseInfo) -> T): T? = mutex.withLock {
+        if (!database.loaded) null else block(database)
+    }
 }
