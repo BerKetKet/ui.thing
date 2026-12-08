@@ -64,7 +64,7 @@ fun EntryPanel(
         copiedLabel = label
     }
 
-    val panelShape = RoundedCornerShape(16.dp)
+    val panelShape = TornShape
 
     Box(
         contentAlignment = Alignment.BottomCenter,

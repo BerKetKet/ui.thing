@@ -121,7 +121,7 @@ internal fun VaultActionButton(
         style == ButtonStyle.Danger -> VaultColors.Danger
         else -> VaultColors.Text
     }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = TornShape
 
     Box(
         contentAlignment = Alignment.Center,
@@ -161,7 +161,7 @@ internal fun VaultTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = TornShape
     val borderColor = if (focused) VaultColors.Accent else VaultColors.Divider
 
     Column(modifier = modifier.fillMaxWidth()) {

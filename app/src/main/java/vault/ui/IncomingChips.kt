@@ -66,7 +66,7 @@ private fun IncomingCodeChip(
     onCopyCode: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = TornShape
     val formattedCode = if (item.code.length == 6) {
         "${item.code.substring(0, 3)} ${item.code.substring(3)}"
     } else {
@@ -130,7 +130,7 @@ private fun IncomingLinkChip(
     onCopyLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = TornShape
 
     Row(
         verticalAlignment = Alignment.CenterVertically,

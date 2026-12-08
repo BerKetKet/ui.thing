@@ -179,7 +179,7 @@ private fun GroupChipRow(
     ) {
         items(items = groups, key = { it }) { group ->
             val selected = group == selectedGroup
-            val shape = RoundedCornerShape(18.dp)
+            val shape = TornShape
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -214,8 +214,8 @@ private fun EntryRow(
     entry: EntrySummary,
     onClick: () -> Unit,
 ) {
-    Column(
-        verticalArrangement = Arrangement.Center,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 62.dp)
@@ -223,6 +223,9 @@ private fun EntryRow(
             .testTag("entry_row_${entry.id}")
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
+        Mon(entry.id)
+        Spacer(modifier = Modifier.width(14.dp))
+        Column {
         BasicText(
             text = entry.title,
             maxLines = 1,
@@ -248,6 +251,7 @@ private fun EntryRow(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -259,8 +263,8 @@ private fun BottomThumbControls(
     onLock: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val pillShape = RoundedCornerShape(24.dp)
-    val buttonShape = RoundedCornerShape(14.dp)
+    val pillShape = TornShape
+    val buttonShape = TornShape
     val syncColor = if (syncState is SyncState.Error) VaultColors.Danger else VaultColors.TextSecondary
 
     Column(

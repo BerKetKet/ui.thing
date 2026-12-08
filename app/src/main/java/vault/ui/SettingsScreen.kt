@@ -87,6 +87,7 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .washi(seed = "settings")
+            .unfold("settings")
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -378,7 +379,7 @@ fun SettingsScreen(
                 ) {
                     state.lockTimeoutOptions.forEach { option ->
                         val selected = option == state.lockTimeout
-                        val chipShape = RoundedCornerShape(10.dp)
+                        val chipShape = TornShape
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier

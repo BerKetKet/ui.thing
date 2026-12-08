@@ -1,5 +1,6 @@
 package vault.ui
 
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,7 +68,7 @@ fun EditPanel(
     var totpSecret by remember(entryKey) { mutableStateOf(initialEntry?.totpSecret.orEmpty()) }
     var group by remember(entryKey) { mutableStateOf(initialEntry?.group.orEmpty()) }
 
-    val panelShape = RoundedCornerShape(16.dp)
+    val panelShape = TornShape
     val canSave = title.isNotBlank()
 
     Box(
@@ -86,7 +87,9 @@ fun EditPanel(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .background(VaultColors.Panel, panelShape)
+                .unfold("edit")
+                .clip(panelShape)
+                .washi(VaultColors.Panel, "edit")
                 .border(1.dp, VaultColors.Divider, panelShape)
                 .noRippleClickable(onClick = {})
                 .padding(16.dp)
@@ -218,7 +221,7 @@ fun EditPanel(
                     ) {
                         items(items = existingGroups, key = { it }) { candidate ->
                             val selected = candidate.equals(group.trim(), ignoreCase = true)
-                            val chipShape = RoundedCornerShape(16.dp)
+                            val chipShape = TornShape
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
