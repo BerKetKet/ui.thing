@@ -1,180 +1,173 @@
 package vault.ui
 
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** One drop of ink. Positions are random and never derived from what is typed. */
+private class Drop(
+    val x: Float = (Random.nextFloat() - 0.5f) * 0.3f,
+    val y: Float = (Random.nextFloat() - 0.5f) * 0.3f,
+    val r: Float = 0.09f + Random.nextFloat() * 0.07f,
+)
+
+private const val MAX_DRAWN = 28
+private const val EDGE = 90
 
 /**
- * Full-screen vault unlock for the [AppGate.Locked] and [AppGate.Unlocking] gates.
- *
- * Near-black background, one masked password field, and an accent Unlock button parked
- * in the bottom thumb zone (kept above the IME with imePadding). Pressing the button or
- * the keyboard Done action both submit. While the gate is Unlocking the button reads
- * "Unlocking..." and both controls are disabled. A failed-unlock message from
- * [AppGate.Locked.error] shows in danger red. No animation, no ripple, Compose
- * foundation only, and no Material anywhere in sight.
- *
- * Best effort on secrets: the text field itself holds the typed text as a String until it
- * is cleared (a Compose limitation); the CharArray handed to [onUnlock] is a copy that the
- * caller owns and must zero after use, and our own working copy is zeroed immediately.
- * KeyboardType.Password already disables autocorrect and suggestions.
+ * Suminagashi: ink floating on water. Each drop pushes all earlier ink outward
+ * (area-preserving), so removing the last drop restores the pattern exactly.
  */
 @Composable
 fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
     FollowSystemPaper()
     val unlocking = gate == AppGate.Unlocking
-    val lockError = (gate as? AppGate.Locked)?.error
+    val error = (gate as? AppGate.Locked)?.error
+    var secret by remember { mutableStateOf("") }
+    val drops = remember { mutableStateListOf<Drop>() }
+    val grow = remember { Animatable(1f) }
+    val swirl = remember { Animatable(0f) }
+    val fade = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    // Best effort to keep the secret out of Strings: the only CharArray we hand over
-    // and then fill with zeros.
-    var secret by remember { mutableStateOf(CharArray(0)) }
-    var field by remember { mutableStateOf(TextFieldValue("")) }
-    var focused by remember { mutableStateOf(false) }
-
-    fun tryUnlock() {
-        val attempt = secret
-        if (unlocking || attempt.isEmpty()) return
-        // Hand over a COPY: the caller usually unlocks on a background thread, so zeroing
-        // the array we gave it would race and turn a correct password into blanks.
-        onUnlock(attempt.copyOf())
-        attempt.fill('\u0000')
-        secret = CharArray(0)
-        field = TextFieldValue("")
+    LaunchedEffect(Unit) {
+        delay(250)
+        focus.requestFocus()
+        keyboard?.show()
     }
 
-    val shape = RoundedCornerShape(10.dp)
-    val borderColor = if (focused) VaultColors.Accent else VaultColors.Divider
+    // Unlocking stirs the water; a failure turns the ink vermilion and it dissolves.
+    LaunchedEffect(gate) {
+        if (unlocking) {
+            swirl.animateTo(60f, tween(60_000, easing = LinearEasing))
+        } else if (error != null) {
+            fade.animateTo(0f, tween(900))
+            drops.clear()
+            swirl.snapTo(0f)
+            fade.snapTo(1f)
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
+
+    fun submit() {
+        if (unlocking || secret.isEmpty()) return
+        keyboard?.hide()
+        onUnlock(secret.toCharArray())
+        secret = ""
+    }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .washi(seed = "unlock")
-            .systemBarsPadding(),
+        Modifier.fillMaxSize().washi(seed = "unlock").systemBarsPadding().imePadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
+        BasicTextField(
+            value = secret,
+            onValueChange = { new ->
+                if (unlocking) return@BasicTextField
+                val added = new.length > secret.length
+                while (drops.size > new.length) drops.removeAt(drops.lastIndex)
+                while (drops.size < new.length) drops.add(Drop())
+                secret = new
+                if (added) scope.launch { grow.snapTo(0f); grow.animateTo(1f, tween(380)) }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus),
+        )
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .semantics { contentDescription = "Unlock" }
+                .noRippleClickable(onClick = {
+                    if (secret.isEmpty()) {
+                        focus.requestFocus()
+                        keyboard?.show()
+                    } else {
+                        submit()
+                    }
+                }),
         ) {
-            BasicText(
-                text = "Unlock vault",
-                style = TextStyle(
-                    color = VaultColors.Text,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Serif,
-                ),
-            )
-            Spacer(Modifier.height(16.dp))
-            Box(
-                contentAlignment = Alignment.CenterStart,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .background(VaultColors.Background, shape)
-                    .border(1.dp, borderColor, shape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                if (field.text.isEmpty()) {
-                    BasicText(
-                        text = "Vault password",
-                        style = TextStyle(
-                            color = VaultColors.TextSecondary,
-                            fontSize = 15.sp,
-                            fontFamily = FontFamily.Serif,
-                        ),
-                    )
+            val unit = size.minDimension
+            // A still ring marks the water before the first drop.
+            if (drops.isEmpty()) drawCircle(VaultColors.Divider, unit * 0.18f, center, alpha = 0.7f)
+            val shown = drops.takeLast(MAX_DRAWN)
+            shown.forEachIndexed { i, drop ->
+                val path = Path()
+                val own = drop.r * if (i == shown.lastIndex) grow.value else 1f
+                for (k in 0 until EDGE) {
+                    val t = (2 * PI * k / EDGE).toFloat()
+                    var x = drop.x + cos(t) * own
+                    var y = drop.y + sin(t) * own
+                    for (j in i + 1 until shown.size) {
+                        val d = shown[j]
+                        val r = d.r * if (j == shown.lastIndex) grow.value else 1f
+                        val dx = x - d.x
+                        val dy = y - d.y
+                        val m = sqrt(1f + r * r / (dx * dx + dy * dy).coerceAtLeast(0.00001f))
+                        x = d.x + dx * m
+                        y = d.y + dy * m
+                    }
+                    val far = hypot(x, y)
+                    val angle = atan2(y, x) + swirl.value * exp(-far * 3f)
+                    val p = center + Offset(cos(angle) * far, sin(angle) * far) * unit
+                    if (k == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
                 }
-                BasicTextField(
-                    value = field,
-                    onValueChange = { new ->
-                        field = new
-                        secret = new.text.toCharArray()
-                    },
-                    enabled = !unlocking,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { tryUnlock() }),
-                    visualTransformation = PasswordVisualTransformation(),
-                    cursorBrush = SolidColor(VaultColors.Accent),
-                    textStyle = TextStyle(
-                        color = VaultColors.Text,
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.Serif,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { focused = it.isFocused },
-                )
-            }
-            if (lockError != null) {
-                BasicText(
-                    text = lockError,
-                    style = TextStyle(
-                        color = VaultColors.Danger,
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Serif,
-                    ),
-                    modifier = Modifier.padding(top = 10.dp),
-                )
+                path.close()
+                val ink = when {
+                    error != null -> VaultColors.Seal
+                    i % 2 == 0 -> VaultColors.Accent
+                    else -> VaultColors.Panel
+                }
+                drawPath(path, ink, alpha = fade.value)
             }
         }
-        // Hanko seal: the one use of vermilion.
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
-                .size(88.dp)
-                .background(VaultColors.Seal.copy(alpha = if (unlocking) 0.5f else 1f), RoundedCornerShape(14.dp))
-                .semantics { contentDescription = "Unlock" }
-                .noRippleClickable(onClick = { if (!unlocking) tryUnlock() }),
-        ) {
+        // Words only for real failures (memory, damaged file), which ink cannot explain.
+        if (error != null && error != "Wrong password") {
             BasicText(
-                text = "開",
-                style = TextStyle(color = Color(0xFFF7F3EA), fontSize = 40.sp, fontFamily = FontFamily.Serif),
+                text = error,
+                style = TextStyle(color = VaultColors.Danger, fontSize = 13.sp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
             )
         }
     }

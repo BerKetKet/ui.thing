@@ -12,7 +12,7 @@ The UI talks to the engine through `VaultRepository` and uses fake data until it
 - Secrets: FLAG_SECURE on every window, clipboard marked sensitive and cleared after 30 s, nothing secret ever logged.
 
 ## Look
-Washi follows the system theme: kinari by day, konshi (indigo and gold) by night; values in `Colors.kt`. Vermilion is only the unlock seal. Each entry sheet has fibres seeded from its id.
+Washi follows the system theme: kinari by day, konshi (indigo and gold) by night; values in `Colors.kt`. Vermilion only marks a rejected password. Connect is a folding origami; unlock is suminagashi ink. Each entry sheet has fibres seeded from its id.
 
 ## Home
 - Flat, searchable list of entries (title and username), full screen.
