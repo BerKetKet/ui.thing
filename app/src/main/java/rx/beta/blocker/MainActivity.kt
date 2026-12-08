@@ -108,6 +108,9 @@ class MainActivity : ComponentActivity() {
             merger = EngineVaultMerger(engine),
             clock = SystemSyncClock(),
             syncStateStore = syncStateStore,
+            // Phase 3 (plan section 5): a background merge that the sync run performed
+            // updates the visible list (refreshAfterSync is a no-op while locked).
+            afterRun = { repository.refreshAfterSync() },
         )
     }
 
@@ -128,6 +131,9 @@ class MainActivity : ComponentActivity() {
             engine = engine,
             scope = lifecycleScope,
             syncState = syncStatus,
+            // Phase 3 (plan section 5, task 1): every successful save/delete asks for a
+            // debounced sync (1.5 s, plan section 4 task 4).
+            onChanged = { syncController.requestSync() },
         )
     }
 
