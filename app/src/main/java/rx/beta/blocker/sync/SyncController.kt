@@ -69,17 +69,34 @@ class SyncController(
     }
 
     /** Run a sync now; an explicit trigger outranks and cancels any pending debounce. */
-    fun syncNow() {
+    fun syncNow(): Job {
         pendingJob?.cancel()
         pendingJob = null
-        scope.launch { run() }
+        return scope.launch { run() }
     }
 
-    /** App start (before unlock: the planner only picks the restore path while locked). */
-    fun onAppStart() = syncNow()
+    /**
+     * Drop any debounced run that has not started yet. "Change Koofr app password"
+     * (card 2C) calls this right after the stored credentials are cleared, so a save
+     * scheduled a moment earlier cannot fire against credentials that no longer exist.
+     * A run that is already in flight is not aborted (see the coordinator: one mutex
+     * covers a whole run); `canSync` re-read at the next run start is what stops the
+     * runs after it.
+     */
+    fun cancelPending() {
+        pendingJob?.cancel()
+        pendingJob = null
+    }
+
+    /**
+     * App start (before unlock: the planner only picks the restore path while locked).
+     * The returned [Job] completes when the run does: the activity joins it on the
+     * first-run restore path (credentials but no local vault) to settle the gate.
+     */
+    fun onAppStart(): Job = syncNow()
 
     /** The activity's onStart: the app returned to the foreground. */
-    fun onForeground() = syncNow()
+    fun onForeground(): Job = syncNow()
 
     /**
      * Right after a successful unlock. Runs a sync through [run] like every other trigger
@@ -91,7 +108,7 @@ class SyncController(
     fun onUnlocked(): Job = scope.launch { run() }
 
     /** Right after a successful Koofr login: credentials are now stored. */
-    fun onLoggedIn() = syncNow()
+    fun onLoggedIn(): Job = syncNow()
 
     /** Cancel every run and the debounce; call when the host is going away. */
     fun close() {
