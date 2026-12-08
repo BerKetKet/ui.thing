@@ -82,6 +82,7 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
         } else if (error != null) {
             fade.animateTo(0f, tween(900))
             drops.clear()
+            repeat(secret.length) { drops.add(Drop()) } // typed during the fade
             swirl.snapTo(0f)
             fade.snapTo(1f)
             focus.requestFocus()
@@ -155,7 +156,7 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
                 }
                 path.close()
                 val ink = when {
-                    error != null -> VaultColors.Seal
+                    error != null && fade.value < 1f -> VaultColors.Seal
                     i % 2 == 0 -> VaultColors.Accent
                     else -> VaultColors.Panel
                 }
