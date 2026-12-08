@@ -28,6 +28,12 @@ import kotlinx.coroutines.launch
 import rx.beta.blocker.engine.KdbxVaultRepository
 import rx.beta.blocker.engine.VaultEngine
 import rx.beta.blocker.engine.databaseLimits
+import rx.beta.blocker.koofr.KoofrCredentialStore
+import rx.beta.blocker.sync.EngineVaultMerger
+import rx.beta.blocker.sync.FileLocalVaultStore
+import rx.beta.blocker.sync.PrefsSyncStateStore
+import rx.beta.blocker.sync.SyncController
+import rx.beta.blocker.sync.SystemSyncClock
 import vault.ui.AppEvent
 import vault.ui.AppGate
 import vault.ui.AppGates
@@ -35,6 +41,7 @@ import vault.ui.FakeVaultRepository
 import vault.ui.PermissionStatusRow
 import vault.ui.SettingsCallbacks
 import vault.ui.SettingsUiState
+import vault.ui.SyncState
 import vault.ui.UnlockScreen
 import vault.ui.VaultClipboard
 import vault.ui.VaultColors
@@ -51,12 +58,62 @@ class MainActivity : ComponentActivity() {
     private val fakeRepository by lazy { FakeVaultRepository() }
 
     // The real path (plan task 7). filesDir/master.keepass.kdbx and cacheDir/bin (D12).
+    // master.tmp is the single temp target shared by FileLocalVaultStore and VaultEngine.save.
     private val vaultFile by lazy { File(filesDir, "master.keepass.kdbx") }
+    private val vaultTempFile by lazy { File(filesDir, "master.tmp") }
     private val binaryDir by lazy { File(cacheDir, "bin") }
     private val engine by lazy {
-        VaultEngine(vaultFile, binaryDir, applicationContext.databaseLimits())
+        VaultEngine(vaultFile, vaultTempFile, binaryDir, applicationContext.databaseLimits())
     }
-    private val repository by lazy { KdbxVaultRepository(engine, lifecycleScope) }
+
+    // --- Phase 2 wiring: credentials, sync parts, controller. No new UI (card 2C builds it). ---
+
+    /**
+     * minSdk is 23, which is Build.VERSION_CODES.M, so the @RequiresApi(M) guard on the
+     * store is always satisfied on any device this app installs on.
+     */
+    private val credentialStore by lazy { KoofrCredentialStore(applicationContext) }
+
+    /**
+     * True when a Koofr app password is stored. The login UI arrives in card 2C; until then
+     * nothing can store credentials, so this is false on any device today and the whole sync
+     * layer below stays unbuilt (the app behaves exactly as before this card).
+     */
+    private val hasStoredCredentials by lazy { credentialStore.load() != null }
+
+    /**
+     * Built only when credentials exist, so no provider is ever created without them. Held in
+     * the composition root, outside recomposition. D20: the remote path inside is
+     * DefaultDatabase.PATH (the test file), never the real vault.
+     */
+    private val syncController by lazy {
+        if (hasStoredCredentials) {
+            SyncController(
+                credentialStore = credentialStore,
+                local = FileLocalVaultStore(vaultFile, vaultTempFile),
+                merger = EngineVaultMerger(engine),
+                clock = SystemSyncClock(),
+                syncStateStore = PrefsSyncStateStore(
+                    getSharedPreferences("sync_state", MODE_PRIVATE)
+                ),
+            )
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Phase 2 task 7: syncState is the coordinator's real state when the sync layer is
+     * built, and the Phase 1 "Local only" flow otherwise (its default parameter).
+     */
+    private val repository by lazy {
+        KdbxVaultRepository(
+            engine = engine,
+            scope = lifecycleScope,
+            syncState = syncController?.coordinator?.state
+                ?: MutableStateFlow<SyncState>(SyncState.Offline("Local only")),
+        )
+    }
 
     /** The app's front door state, per the merged AppGate model. */
     private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
@@ -75,11 +132,23 @@ class MainActivity : ComponentActivity() {
         if (USE_FAKE) {
             gate.value = AppGate.Ready
         } else if (!vaultFile.exists()) {
-            // Phase 1 has no Koofr restore yet: no vault file is a dead end with a plain message.
-            gate.value = AppGate.Error("No vault file on this device.")
+            // No local vault yet. With stored credentials the first sync can restore it
+            // (planner row DownloadFresh); without them this stays a dead end until card 2C.
+            gate.value = if (hasStoredCredentials) {
+                AppGate.Locked()
+            } else {
+                AppGate.Error("No vault file on this device.")
+            }
         } else {
-            gate.value = AppGates.initial(hasLocalVault = true, hasCredentials = true)
+            gate.value = AppGates.initial(
+                hasLocalVault = true,
+                hasCredentials = hasStoredCredentials,
+            )
         }
+
+        // Sync trigger: app start (plan section 4 task 4). While locked the planner only
+        // picks restore-style plans, so this is safe before any unlock.
+        syncController?.onAppStart()
 
         // The lock button in VaultRoot goes through the repository; the gate must follow.
         lifecycleScope.launch {
@@ -168,6 +237,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Sync trigger: the app returned to the foreground (onStart, plan section 4 task 4). */
+    override fun onStart() {
+        super.onStart()
+        syncController?.onForeground()
+    }
+
     /** Apply an [AppEvent] through the merged reducer; the only writer of the gate. */
     private fun dispatch(event: AppEvent) {
         gate.value = AppGates.reduce(gate.value, event)
@@ -182,14 +257,24 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 when (val result = repository.unlock(password)) {
-                    VaultEngine.UnlockResult.Ok -> dispatch(AppEvent.UnlockSucceeded)
+                    VaultEngine.UnlockResult.Ok -> {
+                        dispatch(AppEvent.UnlockSucceeded)
+                        // Sync trigger: right after unlock (plan section 4 task 4). A merge
+                        // that was deferred (D5) now plans as MergeThenUpload.
+                        syncController?.onUnlocked()
+                        // After a merge (or a replaced local file during the sync) the list
+                        // must be rebuilt from the open database. The coordinator's mutex
+                        // serializes runs, and this read queues behind any run on the engine
+                        // mutex, so it never sees a half-open database.
+                        repository.refreshAfterSync()
+                    }
                     VaultEngine.UnlockResult.WrongPassword ->
                         dispatch(AppEvent.UnlockFailed("Wrong password"))
                     is VaultEngine.UnlockResult.Failed ->
                         dispatch(AppEvent.UnlockFailed(result.message))
                 }
             } finally {
-                password.fill('\u0000')
+                password.fill(' ')
             }
             // app-gate.md obligation: the engine is open while the gate is not Ready (the user
             // hit Lock mid-unlock), so close it to keep engine and gate honest.
