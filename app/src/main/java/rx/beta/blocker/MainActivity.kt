@@ -182,11 +182,7 @@ class MainActivity : ComponentActivity() {
         if (!USE_FAKE && gate.value is AppGate.Working) {
             lifecycleScope.launch {
                 startSync.join()
-                if (vaultFile.exists()) {
-                    dispatch(AppEvent.RestoreDone)
-                } else {
-                    dispatch(AppEvent.RestoreFailed(AppGateSync.restoreFailedMessage()))
-                }
+                settleRestore()
             }
         }
 
@@ -318,11 +314,7 @@ class MainActivity : ComponentActivity() {
                         // Working (restoring) came from LoginSubmitted above. One sync,
                         // joined, then the gate settles from the disk.
                         syncController.onLoggedIn().join()
-                        if (vaultFile.exists()) {
-                            dispatch(AppEvent.RestoreDone)
-                        } else {
-                            dispatch(AppEvent.RestoreFailed(AppGateSync.restoreFailedMessage()))
-                        }
+                        settleRestore()
                     }
                     KoofrLoginResult.Unauthorized,
                     KoofrLoginResult.RateLimited,
@@ -333,6 +325,25 @@ class MainActivity : ComponentActivity() {
                 password.fill('\u0000')
             }
         }
+    }
+
+    /**
+     * After the restore sync: a vault file on disk means Locked; otherwise show why. A sync
+     * that ended in an error or offline says so (fixed coordinator text); a clean sync with
+     * nothing downloaded means the file is not on Koofr (D7).
+     */
+    private fun settleRestore() {
+        if (vaultFile.exists()) {
+            dispatch(AppEvent.RestoreDone)
+            return
+        }
+        val state = syncController.coordinator.state.value
+        val message = if (state is SyncState.Error || state is SyncState.Offline) {
+            state.text
+        } else {
+            AppGateSync.restoreFailedMessage()
+        }
+        dispatch(AppEvent.RestoreFailed(message))
     }
 
     /**
