@@ -260,12 +260,11 @@ class MainActivity : ComponentActivity() {
                     VaultEngine.UnlockResult.Ok -> {
                         dispatch(AppEvent.UnlockSucceeded)
                         // Sync trigger: right after unlock (plan section 4 task 4). A merge
-                        // that was deferred (D5) now plans as MergeThenUpload.
-                        syncController?.onUnlocked()
-                        // After a merge (or a replaced local file during the sync) the list
-                        // must be rebuilt from the open database. The coordinator's mutex
-                        // serializes runs, and this read queues behind any run on the engine
-                        // mutex, so it never sees a half-open database.
+                        // that was deferred (D5) now plans as MergeThenUpload. The job is
+                        // joined BEFORE refreshing, so a merge that just ran is in the file
+                        // and the open database when the list is rebuilt — desktop changes
+                        // appear immediately, not on the next unlock.
+                        syncController?.onUnlocked()?.join()
                         repository.refreshAfterSync()
                     }
                     VaultEngine.UnlockResult.WrongPassword ->
@@ -274,7 +273,7 @@ class MainActivity : ComponentActivity() {
                         dispatch(AppEvent.UnlockFailed(result.message))
                 }
             } finally {
-                password.fill(' ')
+                password.fill(0.toChar())
             }
             // app-gate.md obligation: the engine is open while the gate is not Ready (the user
             // hit Lock mid-unlock), so close it to keep engine and gate honest.
