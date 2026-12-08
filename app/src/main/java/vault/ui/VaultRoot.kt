@@ -130,9 +130,14 @@ fun VaultRoot(
                             coroutineScope.launch {
                                 // Phase 3 (plan section 5, task 3): close only on success;
                                 // on failure keep the overlay open and show the fixed text.
+                                // Phase 4: an InvalidInputException's message is a fixed
+                                // sentence from the pure rules (never the typed text), so
+                                // it alone may be shown; everything else stays fixed text.
                                 try {
                                     repository.save(updated)
                                     overlay = PanelOverlay.None
+                                } catch (e: InvalidInputException) {
+                                    editError = e.message ?: COULD_NOT_SAVE
                                 } catch (e: Exception) {
                                     editError = COULD_NOT_SAVE
                                 } finally {
