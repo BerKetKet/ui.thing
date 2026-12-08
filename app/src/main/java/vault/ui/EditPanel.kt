@@ -51,6 +51,8 @@ fun EditPanel(
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Phase 3 (plan section 5, task 3): plain-text failure line; null when the last try succeeded. */
+    error: String? = null,
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -248,6 +250,19 @@ fun EditPanel(
             }
 
             VaultDivider()
+            if (error != null) {
+                BasicText(
+                    text = error,
+                    style = TextStyle(
+                        color = VaultColors.Danger,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .testTag("edit_error_line"),
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(
