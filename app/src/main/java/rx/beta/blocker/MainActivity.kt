@@ -72,11 +72,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
 
-        if (!USE_FAKE && !vaultFile.exists()) {
+        if (USE_FAKE) {
+            gate.value = AppGate.Ready
+        } else if (!vaultFile.exists()) {
             // Phase 1 has no Koofr restore yet: no vault file is a dead end with a plain message.
             gate.value = AppGate.Error("No vault file on this device.")
         } else {
-            // Fake path pretends a vault exists; the real path requires the file checked above.
             gate.value = AppGates.initial(hasLocalVault = true, hasCredentials = true)
         }
 
@@ -160,7 +161,7 @@ class MainActivity : ComponentActivity() {
                         is AppGate.NeedsLogin -> g.error ?: "Koofr login needed."
                         is AppGate.Working -> g.message
                         is AppGate.Error -> g.message
-                        AppGate.Locked, AppGate.Unlocking, AppGate.Ready -> ""
+                        is AppGate.Locked, AppGate.Unlocking, AppGate.Ready -> ""
                     },
                 )
             }

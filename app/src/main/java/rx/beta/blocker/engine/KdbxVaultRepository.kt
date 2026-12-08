@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import vault.ui.EntryDetail
 import vault.ui.EntrySummary
+import vault.ui.IncomingItem
 import vault.ui.SyncState
 import vault.ui.TotpState
 import vault.ui.VaultRepository
@@ -71,8 +72,12 @@ class KdbxVaultRepository(
     /** Phase 1: no TOTP support yet (Phase 4 fills it). */
     override fun totp(id: String): Flow<TotpState> = emptyFlow()
 
-    /** D8: the merged generator. */
-    override fun generatePassword(length: Int): String = generatePassword(length)
+    /**
+     * D8: the merged generator. Fully qualified on purpose: inside this class a bare
+     * `generatePassword(length)` resolves to this very member and would recurse forever.
+     */
+    override fun generatePassword(length: Int): String =
+        rx.beta.blocker.engine.generatePassword(length)
 
     /**
      * Non-suspending by the interface. Clears the list immediately (so the UI empties at
