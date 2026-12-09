@@ -136,6 +136,9 @@ class MainActivity : FragmentActivity() {
      */
     private fun hasStoredCredentials(): Boolean = credentialStore.load() != null
 
+    /** The app's front door state, per the merged AppGate model. */
+    private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
+
     // --- Phase 5B: fingerprint unlock (plan section 7, D6, D21). ---
 
     /** The fingerprint-unlock vault: Keystore key, GCM blob in prefs("unlock"). */
