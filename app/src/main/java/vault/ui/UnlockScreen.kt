@@ -1,10 +1,14 @@
 package vault.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +60,12 @@ import androidx.compose.ui.unit.sp
  * KeyboardType.Password already disables autocorrect and suggestions.
  */
 @Composable
-fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
+fun UnlockScreen(
+    gate: AppGate,
+    onUnlock: (CharArray) -> Unit,
+    biometricAvailable: Boolean = false,
+    onUseBiometrics: () -> Unit = {},
+) {
     val unlocking = gate == AppGate.Unlocking
     val lockError = (gate as? AppGate.Locked)?.error
 
@@ -154,17 +166,92 @@ fun UnlockScreen(gate: AppGate, onUnlock: (CharArray) -> Unit) {
                 )
             }
         }
-        VaultActionButton(
-            label = if (unlocking) "Unlocking..." else "Unlock",
-            onClick = { tryUnlock() },
-            style = ButtonStyle.Accent,
-            enabled = !unlocking,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 16.dp)
                 .fillMaxWidth(),
-        )
+        ) {
+            // Phase 5B: re-triggers the system fingerprint prompt. Only shown when the
+            // device has a strong sensor (the caller checks); a flat Canvas glyph, no
+            // icon library, no animation, 48 dp minimum touch target, testTag.
+            if (biometricAvailable) {
+                FingerprintGlyphButton(
+                    enabled = !unlocking,
+                    onClick = onUseBiometrics,
+                    modifier = Modifier.testTag("unlock_biometric_button"),
+                )
+            }
+            VaultActionButton(
+                label = if (unlocking) "Unlocking..." else "Unlock",
+                onClick = { tryUnlock() },
+                style = ButtonStyle.Accent,
+                enabled = !unlocking,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/**
+ * A flat fingerprint glyph, drawn with [Canvas] arcs (no icon library, no animation).
+ * 48 dp minimum touch target, content description "Unlock with fingerprint".
+ */
+@Composable
+private fun FingerprintGlyphButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val strokeColor = if (enabled) VaultColors.Text else VaultColors.TextSecondary
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .background(VaultColors.Background, shape)
+            .border(1.dp, if (enabled) VaultColors.Accent else VaultColors.Divider, shape)
+            .noRippleClickable(enabled = enabled, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "Unlock with fingerprint"
+            }
+            .padding(12.dp),
+    ) {
+        Canvas(modifier = Modifier.size(24.dp)) {
+            val stroke = Stroke(width = 1.6.dp.toPx())
+            // Concentric arcs: a flat fingerprint reading, nothing animated.
+            drawArc(
+                color = strokeColor,
+                startAngle = 20f,
+                sweepAngle = 320f,
+                useCenter = false,
+                topLeft = Offset.Zero,
+                size = Size(size.width, size.height),
+                style = stroke,
+            )
+            drawArc(
+                color = strokeColor,
+                startAngle = 200f,
+                sweepAngle = 300f,
+                useCenter = false,
+                topLeft = Offset(size.width * 0.1875f, size.height * 0.1875f),
+                size = Size(size.width * 0.625f, size.height * 0.625f),
+                style = stroke,
+            )
+            drawArc(
+                color = strokeColor,
+                startAngle = 20f,
+                sweepAngle = 260f,
+                useCenter = false,
+                topLeft = Offset(size.width * 0.375f, size.height * 0.375f),
+                size = Size(size.width * 0.25f, size.height * 0.25f),
+                style = stroke,
+            )
+        }
     }
 }

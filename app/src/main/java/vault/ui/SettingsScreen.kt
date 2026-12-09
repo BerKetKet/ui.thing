@@ -54,6 +54,14 @@ data class SettingsUiState(
     val permissions: List<PermissionStatusRow>,
     val lockTimeout: String,
     val lockTimeoutOptions: List<String>,
+    /**
+     * Phase 5B: the fingerprint unlock row. Defaults keep every existing call site
+     * (MainActivity is the only one) compiling; the row is hidden while unavailable.
+     */
+    val biometricAvailable: Boolean = false,
+    val biometricEnabled: Boolean = false,
+    /** Phase 5B: a one-line fixed-sentence note under the row (turn-on confirmation, failures). Null hides it. */
+    val biometricNote: String? = null,
 )
 
 data class SettingsCallbacks(
@@ -66,6 +74,12 @@ data class SettingsCallbacks(
     val onSelectLockTimeout: (String) -> Unit,
     /** Phase 4B (plan section 6, task 4): opens the system file picker for an Aegis JSON export. */
     val onImportAegis: () -> Unit = {},
+    /**
+     * Phase 5B (D21): the "Fingerprint unlock" row. It NEVER asks for a password:
+     * turning on only clears "Not now" (the offer appears after the next password
+     * unlock); turning off wipes key and blob. The host activity owns the vault object.
+     */
+    val onToggleBiometrics: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -416,6 +430,59 @@ fun SettingsScreen(
                         )
                     }
                     VaultDivider()
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (state.biometricAvailable) {
+                    SettingsSectionHeader("Fingerprint unlock")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    BasicText(
+                        text = when {
+                            state.biometricEnabled -> "On. Tap to turn off."
+                            else -> "Off. You will be offered it after your next password unlock."
+                        },
+                        style = TextStyle(
+                            color = VaultColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier
+                            .padding(bottom = 6.dp)
+                            .testTag("settings_biometric_subtitle"),
+                    )
+                    VaultActionButton(
+                        label = if (state.biometricEnabled) "Turn off" else "Turn on",
+                        style = ButtonStyle.Secondary,
+                        onClick = callbacks.onToggleBiometrics,
+                        tag = "settings_biometric_toggle",
+                    )
+                    state.biometricNote?.let { note ->
+                        BasicText(
+                            text = note,
+                            style = TextStyle(
+                                color = VaultColors.TextSecondary,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Default,
+                            ),
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .testTag("settings_biometric_note"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                } else {
+                    SettingsSectionHeader("Fingerprint unlock")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    BasicText(
+                        text = "Not available on this device",
+                        style = TextStyle(
+                            color = VaultColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -56,17 +55,21 @@ import rx.beta.blocker.importer.AegisRejection
 import rx.beta.blocker.koofr.KoofrCredentialStore
 import rx.beta.blocker.koofr.KoofrLoginResult
 import rx.beta.blocker.koofr.koofrLogin
+import androidx.fragment.app.FragmentActivity
 import rx.beta.blocker.sync.EngineVaultMerger
 import rx.beta.blocker.sync.FileLocalVaultStore
 import rx.beta.blocker.sync.PrefsSyncStateStore
 import rx.beta.blocker.sync.SyncController
 import rx.beta.blocker.sync.SystemSyncClock
+import rx.beta.blocker.unlock.BiometricOffer
+import rx.beta.blocker.unlock.BiometricVault
 import rx.beta.blocker.unlock.ForegroundLock
 import rx.beta.blocker.unlock.SettingsStore
 import vault.ui.AppEvent
 import vault.ui.AppGate
 import vault.ui.AppGates
 import vault.ui.ButtonStyle
+import vault.ui.EnableBiometricPanel
 import vault.ui.FakeVaultRepository
 import vault.ui.KoofrLoginPanel
 import vault.ui.LockTimeout
@@ -92,7 +95,22 @@ private const val USE_FAKE = false
  */
 private const val WRONG_KOOFR_PASSWORD = "Wrong Koofr password"
 
-class MainActivity : ComponentActivity() {
+/**
+ * Phase 5B: the fixed sentences a biometric failure lands on. The gate collector uses
+ * them to tell its own error-text Locked (which must NOT re-arm the auto prompt) from a
+ * fresh entry into Locked (which must). Never an exception message.
+ */
+private val BIOMETRIC_FAILURE_TEXTS = setOf(
+    "Fingerprint changed. Use your password.",
+    "Fingerprint unlock is locked. Use your password.",
+)
+
+// Phase 5B (plan section 7 task 1, D6): BiometricPrompt needs a FragmentActivity. This
+// is a pure base-class swap: androidx.fragment.app.FragmentActivity extends
+// androidx.activity.ComponentActivity, so setContent, enableEdgeToEdge,
+// registerForActivityResult and lifecycleScope keep working unchanged (verified: nothing
+// else in this file names the old base, and no member of ComponentActivity was overridden).
+class MainActivity : FragmentActivity() {
 
     private val vaultClipboard by lazy { VaultClipboard(applicationContext) }
 
@@ -171,6 +189,39 @@ class MainActivity : ComponentActivity() {
     /** The app's front door state, per the merged AppGate model. */
     private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
 
+    // --- Phase 5B: fingerprint unlock (plan section 7, D6, D21). ---
+
+    /** The fingerprint-unlock vault: Keystore key, GCM blob in prefs("unlock"). */
+    private val biometricVault: BiometricVault by lazy { BiometricVault(applicationContext) }
+
+    /** True between onStart and onStop; the auto prompt must not fire while stopped. */
+    private var activityStarted = false
+
+    /**
+     * Auto-prompt guard: consumed once per fresh entry into AppGate.Locked, re-armed
+     * only when the gate enters Locked from something other than Unlocking (the
+     * fixed-failure-text round trip below passes through Unlocking, so it never
+     * re-arms the prompt and cannot loop).
+     */
+    private var biometricAutoPromptDone = false
+
+    /** Settings row state, seeded from the vault and refreshed after every change. */
+    private val biometricAvailableState = MutableStateFlow(false)
+    private val biometricEnabledState = MutableStateFlow(false)
+
+    /** The turn-on confirmation line under the Settings row (a fixed sentence). */
+    private val biometricNoteState = MutableStateFlow<String?>(null)
+
+    /** The one-time-offer panel's visibility (D21). */
+    private val showBiometricOffer = MutableStateFlow(false)
+
+    /**
+     * D21: the single password copy behind the offer panel. Lives ONLY in this field,
+     * only while the panel is showing, and is zeroed and nulled on Enable, Not now,
+     * any lock, and onStop. Never anywhere else, never a String.
+     */
+    private var pendingEnrollPassword: CharArray? = null
+
     // --- Phase 5A: the lock timeout (plan section 7, task 5, D9, D22). ---
 
     /** The persisted settings (currently only the lock timeout, D9). */
@@ -229,6 +280,10 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // Phase 5B: seed the Settings row from the vault (no prompt, just checks).
+        biometricAvailableState.value = biometricVault.isAvailable()
+        biometricEnabledState.value = biometricVault.isEnabled()
+
         // Sync status follows the coordinator while credentials exist (card 2C item 2).
         lifecycleScope.launch {
             syncController.coordinator.state.collect { state ->
@@ -259,8 +314,42 @@ class MainActivity : ComponentActivity() {
         }
 
         // The lock button in VaultRoot goes through the repository; the gate must follow.
+        // Phase 5B: a lock also ends any pending biometric offer (D21: the password
+        // copy is held only while the offer panel is showing).
         lifecycleScope.launch {
-            repository.lockEvents.collect { dispatch(AppEvent.Lock) }
+            repository.lockEvents.collect {
+                clearPendingEnrollPassword()
+                dispatch(AppEvent.Lock)
+            }
+        }
+
+        // Phase 5B: the auto fingerprint prompt, exactly once per fresh entry into
+        // AppGate.Locked. Re-armed only on a fresh entry (from anything but Unlocking,
+        // so a failed attempt's own UnlockStarted/UnlockFailed round trip cannot re-arm
+        // it), skipped while the activity is stopped or biometrics are not enabled.
+        lifecycleScope.launch {
+            var previous: AppGate? = null
+            gate.collect { g ->
+                val cameFromUnlocking = previous is AppGate.Unlocking
+                previous = g
+                if (g is AppGate.Locked && !cameFromUnlocking) {
+                    // A fresh entry into Locked re-arms the once-per-entry auto prompt —
+                    // EXCEPT when this Locked is the fixed-text landing of a biometric
+                    // failure: the UnlockStarted/UnlockFailed pair is dispatched
+                    // synchronously and StateFlow conflation can show the collector a
+                    // direct Locked-to-Locked jump (Unlocking never observed), which
+                    // would otherwise re-arm the guard and re-fire the prompt forever.
+                    // The error text is the marker that this Locked is ours.
+                    if (g.error !in BIOMETRIC_FAILURE_TEXTS) {
+                        biometricAutoPromptDone = false
+                    }
+                }
+                if (g !is AppGate.Ready) {
+                    // Leaving Ready (Lock, CredentialsReset) ends any pending offer.
+                    clearPendingEnrollPassword()
+                }
+                if (g is AppGate.Locked) maybeAutoPromptBiometrics()
+            }
         }
 
         setContent {
@@ -280,6 +369,8 @@ class MainActivity : ComponentActivity() {
                         ),
                         lockTimeout = settingsStore.lockTimeout.label,
                         lockTimeoutOptions = ForegroundLock.optionLabels(),
+                        biometricAvailable = biometricAvailableState.value,
+                        biometricEnabled = biometricEnabledState.value,
                     ),
                 )
             }
@@ -323,6 +414,12 @@ class MainActivity : ComponentActivity() {
                         // system file picker; the flow continues in onAegisFilePicked.
                         launchAegisPicker()
                     },
+                    onToggleBiometrics = {
+                        // Phase 5B (D21): the row never asks for a password.
+                        onToggleBiometrics()
+                        // The subtitle depends on the vault, not the local state, so it
+                        // follows the flows after every change.
+                    },
                 )
             }
 
@@ -333,13 +430,24 @@ class MainActivity : ComponentActivity() {
             when (val g = currentGate) {
                 is AppGate.Locked, AppGate.Unlocking -> UnlockScreen(
                     gate = g,
-                    onUnlock = ::onUnlock,
+                    // ::onUnlock has the full arity (two parameters) and would not match
+                    // the (CharArray) -> Unit slot once fromBiometric was added; the
+                    // lambda forwards to the defaulted parameter.
+                    onUnlock = { password -> onUnlock(password) },
+                    biometricAvailable = biometricAvailableState.collectAsState().value &&
+                        biometricEnabledState.collectAsState().value,
+                    onUseBiometrics = { maybeAutoPromptBiometrics(force = true) },
                 )
                 AppGate.Ready -> VaultRoot(
                     repository = if (USE_FAKE) fakeRepository else repository,
                     // Card 2C item 2: the Settings Koofr status is the real SyncState text,
                     // never a hardcoded string.
-                    settingsState = settingsState.copy(koofrStatus = liveSyncStatus.text),
+                    settingsState = settingsState.copy(
+                        koofrStatus = liveSyncStatus.text,
+                        biometricAvailable = biometricAvailableState.collectAsState().value,
+                        biometricEnabled = biometricEnabledState.collectAsState().value,
+                        biometricNote = biometricNoteState.collectAsState().value,
+                    ),
                     settingsCallbacks = settingsCallbacks,
                     onCopyText = { label, value -> vaultClipboard.copySensitive(label, value) },
                     onOpenLink = {
@@ -360,6 +468,19 @@ class MainActivity : ComponentActivity() {
                         is AppGate.Error -> g.message
                         else -> ""
                     },
+                )
+            }
+
+            // The Phase 5B one-time offer (D21), emitted AFTER the gate screens for the
+            // same z-order reason as the Aegis panel below (the Phase 4B lesson):
+            // siblings in setContent stack in order, so a panel emitted first would be
+            // drawn underneath the full-screen vault and never be seen. It shows only
+            // over Ready (the offer is made right after a password unlock), and while
+            // it is showing the activity holds the single pending password copy.
+            if (showBiometricOffer.collectAsState().value) {
+                EnableBiometricPanel(
+                    onEnable = { onBiometricEnable() },
+                    onNotNow = { onBiometricNotNow() },
                 )
             }
 
@@ -390,8 +511,14 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStart() {
         super.onStart()
+        activityStarted = true
         syncController.onForeground()
         checkLockTimeout()
+        // Phase 5B: the auto fingerprint prompt. The gate collector may have seen
+        // AppGate.Locked while the activity was still stopped (cold start: the
+        // collector replays the current gate during onCreate) and correctly skipped;
+        // this is the first moment a BiometricPrompt may legally be shown.
+        maybeAutoPromptBiometrics()
     }
 
     /**
@@ -402,6 +529,10 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStop() {
         super.onStop()
+        activityStarted = false
+        // Phase 5B (D21): the pending enroll password lives only while the offer panel
+        // is showing and the activity is started. Leaving the app ends the offer.
+        clearPendingEnrollPassword()
         if (gate.value == AppGate.Ready) {
             leftAtElapsed = SystemClock.elapsedRealtime()
         } else {
@@ -425,6 +556,107 @@ class MainActivity : ComponentActivity() {
      * (it can only clear a stale error line), so the double event is harmless — see the
      * report.
      */
+    // --- Phase 5B helpers (plan section 7, tasks 2 to 4, D6, D21). ---
+
+    /** Zero and null the pending enroll password copy (D21). Safe to call repeatedly. */
+    private fun clearPendingEnrollPassword() {
+        pendingEnrollPassword?.fill('\u0000')
+        pendingEnrollPassword = null
+        showBiometricOffer.value = false
+    }
+
+    /** Re-read the vault into the Settings row state. */
+    private fun refreshBiometricSettings() {
+        biometricAvailableState.value = biometricVault.isAvailable()
+        biometricEnabledState.value = biometricVault.isEnabled()
+    }
+
+    /**
+     * The fingerprint prompt, shared by the auto prompt and the Unlock screen's glyph
+     * button. [force] (the glyph button) bypasses the once-per-entry guard: after a
+     * cancel the guard is consumed, but an explicit tap must still work. The auto call
+     * is at most once per fresh entry into AppGate.Locked, never while the activity is
+     * stopped, never when the vault is not enabled, and never again after a cancel or
+     * failure (the guard is consumed; the password field is right there).
+     */
+    private fun maybeAutoPromptBiometrics(force: Boolean = false) {
+        if (!activityStarted) return
+        if (gate.value !is AppGate.Locked) return
+        if (!force && biometricAutoPromptDone) return
+        if (biometricVault.isEnabled()) {
+            biometricAutoPromptDone = true
+        } else {
+            return
+        }
+        biometricVault.unlock(this) { outcome ->
+            when (outcome) {
+                is BiometricVault.UnlockOutcome.Password ->
+                    // The decrypted copy goes straight to the normal unlock path, which
+                    // owns it, zeroes it in its finally, and never stores it.
+                    onUnlock(outcome.chars, fromBiometric = true)
+                BiometricVault.UnlockOutcome.Cancelled -> Unit // the password field is right there
+                BiometricVault.UnlockOutcome.Invalidated -> {
+                    // A new fingerprint was enrolled; the key and blob were wiped by
+                    // unlock() itself, so re-arm the offer for after the next password
+                    // unlock and say what happened in fixed text.
+                    biometricVault.clearDeclined()
+                    refreshBiometricSettings()
+                    dispatch(AppEvent.UnlockStarted)
+                    dispatch(AppEvent.UnlockFailed("Fingerprint changed. Use your password."))
+                }
+                BiometricVault.UnlockOutcome.Failed -> {
+                    refreshBiometricSettings()
+                    dispatch(AppEvent.UnlockStarted)
+                    dispatch(AppEvent.UnlockFailed("Fingerprint unlock is locked. Use your password."))
+                }
+            }
+        }
+    }
+
+    /** "Enable" on the offer panel (D21): encrypt the pending copy, then it is gone. */
+    private fun onBiometricEnable() {
+        val password = pendingEnrollPassword
+        if (password == null) {
+            showBiometricOffer.value = false
+            return
+        }
+        biometricVault.enable(this, password) { result ->
+            // Whatever the outcome, the pending copy is spent; the caller (this
+            // activity) keeps ownership of the array and zeroes it.
+            clearPendingEnrollPassword()
+            refreshBiometricSettings()
+            when (result) {
+                BiometricVault.EnableResult.Failed ->
+                    biometricNoteState.value = "Fingerprint unlock could not be enabled."
+                // Cancelling the prompt is not "Not now": the offer can come back
+                // after the next password unlock; nothing is remembered either way.
+                BiometricVault.EnableResult.Cancelled, BiometricVault.EnableResult.Enabled -> Unit
+            }
+        }
+    }
+
+    /** "Not now" on the offer panel (D21): remembered across restarts. */
+    private fun onBiometricNotNow() {
+        biometricVault.setDeclined(true)
+        clearPendingEnrollPassword()
+    }
+
+    /** The Settings row tap (D21): never asks for a password. */
+    private fun onToggleBiometrics() {
+        if (biometricEnabledState.value) {
+            // Turning OFF (D21): wipe key and blob; the offer can come back later.
+            biometricVault.wipe()
+            biometricVault.setDeclined(false)
+            biometricNoteState.value = null
+        } else {
+            // Turning ON (D21): the row never asks for a password; it only re-arms the
+            // one-time offer, so it appears after the next password unlock.
+            biometricVault.clearDeclined()
+            biometricNoteState.value = "You will be asked after your next password unlock."
+        }
+        refreshBiometricSettings()
+    }
+
     private fun checkLockTimeout() {
         val timeout = settingsStore.lockTimeout
         val left = leftAtElapsed
@@ -514,10 +746,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Unlock from [UnlockScreen]'s password copy. The activity owns the array and zeroes it
-     * in a finally, come success, failure or exception.
+     * Unlock from [UnlockScreen]'s password copy, or from a fingerprint decrypt
+     * ([fromBiometric], Phase 5B). The activity owns the array and zeroes it in a
+     * finally, come success, failure or exception.
      */
-    private fun onUnlock(password: CharArray) {
+    private fun onUnlock(password: CharArray, fromBiometric: Boolean = false) {
         dispatch(AppEvent.UnlockStarted)
         lifecycleScope.launch {
             try {
@@ -531,9 +764,31 @@ class MainActivity : ComponentActivity() {
                         // appear immediately, not on the next unlock.
                         syncController.onUnlocked().join()
                         repository.refreshAfterSync()
+                        // Phase 5B (D21): after a PASSWORD unlock only, offer fingerprint
+                        // enrollment once. The single copy of the password lives in
+                        // [pendingEnrollPassword], only while the panel is showing.
+                        if (!fromBiometric && BiometricOffer.shouldOffer(
+                                available = biometricVault.isAvailable(),
+                                enabled = biometricVault.isEnabled(),
+                                declined = biometricVault.isDeclined(),
+                            )
+                        ) {
+                            pendingEnrollPassword = password.copyOf()
+                            showBiometricOffer.value = true
+                        }
                     }
                     VaultEngine.UnlockResult.WrongPassword ->
-                        dispatch(AppEvent.UnlockFailed("Wrong password"))
+                        if (fromBiometric) {
+                            // The stored ciphertext is stale (the vault password was
+                            // changed elsewhere). Wipe it and say so in fixed text.
+                            biometricVault.wipe()
+                            refreshBiometricSettings()
+                            dispatch(
+                                AppEvent.UnlockFailed("Fingerprint unlock was reset. Use your password."),
+                            )
+                        } else {
+                            dispatch(AppEvent.UnlockFailed("Wrong password"))
+                        }
                     is VaultEngine.UnlockResult.Failed ->
                         dispatch(AppEvent.UnlockFailed(result.message))
                 }
