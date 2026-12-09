@@ -3,6 +3,7 @@ package rx.beta.blocker
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -60,12 +61,15 @@ import rx.beta.blocker.sync.FileLocalVaultStore
 import rx.beta.blocker.sync.PrefsSyncStateStore
 import rx.beta.blocker.sync.SyncController
 import rx.beta.blocker.sync.SystemSyncClock
+import rx.beta.blocker.unlock.ForegroundLock
+import rx.beta.blocker.unlock.SettingsStore
 import vault.ui.AppEvent
 import vault.ui.AppGate
 import vault.ui.AppGates
 import vault.ui.ButtonStyle
 import vault.ui.FakeVaultRepository
 import vault.ui.KoofrLoginPanel
+import vault.ui.LockTimeout
 import vault.ui.PermissionStatusRow
 import vault.ui.SettingsCallbacks
 import vault.ui.SettingsUiState
@@ -167,6 +171,26 @@ class MainActivity : ComponentActivity() {
     /** The app's front door state, per the merged AppGate model. */
     private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
 
+    // --- Phase 5A: the lock timeout (plan section 7, task 5, D9, D22). ---
+
+    /** The persisted settings (currently only the lock timeout, D9). */
+    private val settingsStore by lazy { SettingsStore(applicationContext) }
+
+    /**
+     * When the app was last left with the vault open, on the monotonic
+     * SystemClock.elapsedRealtime() clock. Null when the app was not left with the vault
+     * open (a cold start, or it was left from a non-Ready gate), so a cold start never
+     * asks for a password for a session that never opened anything.
+     */
+    private var leftAtElapsed: Long? = null
+
+    /**
+     * D22: set right before the app opens a system screen itself (the Aegis file picker),
+     * consumed by the next [onStart], which skips the lock check once. A plain Home press
+     * afterwards still locks normally.
+     */
+    private var skipNextLockCheck = false
+
     // --- Phase 4B: the Aegis import flow (plan section 6, task 4). ---
 
     /** The importer, built once on the real path (the fake path has no vault to import into). */
@@ -254,8 +278,8 @@ class MainActivity : ComponentActivity() {
                             PermissionStatusRow("sms", "SMS verification codes", "Not granted"),
                             PermissionStatusRow("notifications", "Notifications", "Not granted"),
                         ),
-                        lockTimeout = "5 min",
-                        lockTimeoutOptions = listOf("Immediate", "1 min", "5 min", "15 min", "30 min"),
+                        lockTimeout = settingsStore.lockTimeout.label,
+                        lockTimeoutOptions = ForegroundLock.optionLabels(),
                     ),
                 )
             }
@@ -288,6 +312,10 @@ class MainActivity : ComponentActivity() {
                         // External host handles system settings navigation; UI module requests no permissions.
                     },
                     onSelectLockTimeout = { option ->
+                        // Phase 5A (D9): the choice survives restarts; the UI state is
+                        // seeded from the same store, so the chips agree with what is
+                        // persisted.
+                        settingsStore.lockTimeout = LockTimeout.fromLabel(option)
                         settingsState = settingsState.copy(lockTimeout = option)
                     },
                     onImportAegis = {
@@ -353,10 +381,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Sync trigger: the app returned to the foreground (onStart, plan section 4 task 4). */
+    /**
+     * Sync trigger: the app returned to the foreground (plan section 4 task 4). Also the
+     * lock-timeout check (D9, Phase 5A): if the app was left with the vault open for
+     * longer than the chosen timeout (or at all, for Immediate), lock BEFORE the vault
+     * can be seen — the gate moves to Locked here, on the main thread, before the first
+     * frame of the returned app, so the unlock screen is what shows.
+     */
     override fun onStart() {
         super.onStart()
         syncController.onForeground()
+        checkLockTimeout()
+    }
+
+    /**
+     * Record when the app was left, but only when it was left with the vault open
+     * ([AppGate.Ready]). Any other gate means the vault is already closed or was never
+     * opened this session, so nothing to time (D9; [leftAtElapsed] stays null and the
+     * next onStart never locks on a cold start).
+     */
+    override fun onStop() {
+        super.onStop()
+        if (gate.value == AppGate.Ready) {
+            leftAtElapsed = SystemClock.elapsedRealtime()
+        } else {
+            leftAtElapsed = null
+        }
+    }
+
+    /**
+     * The D9 check, in this order:
+     * 1. Read the timeout once (the store falls back to 5 min).
+     * 2. Ask [ForegroundLock.shouldLock] (D22 skip consumed here, if set).
+     * 3. ALWAYS reset [leftAtElapsed] and [skipNextLockCheck], whatever the answer, so a
+     *    stale value can never lock or skip a second time.
+     * 4. When it says lock and the gate is still Ready: [repository.lock] (the same path
+     *    as the Lock button: the engine mutex, the emptied list, the eventual
+     *    `lockEvents` emission) AND `dispatch(AppEvent.Lock)` immediately, so the first
+     *    frame after returning is the unlock screen, never the vault.
+     *
+     * The later `lockEvents` emission from the repository's own lock path lands on an
+     * already-Locked gate; `AppGates.reduce(Locked, Lock)` returns a fresh `Locked()`
+     * (it can only clear a stale error line), so the double event is harmless — see the
+     * report.
+     */
+    private fun checkLockTimeout() {
+        val timeout = settingsStore.lockTimeout
+        val left = leftAtElapsed
+        val skip = skipNextLockCheck
+        leftAtElapsed = null
+        skipNextLockCheck = false
+        if (ForegroundLock.shouldLock(timeout, left, SystemClock.elapsedRealtime(), skip)
+            && gate.value == AppGate.Ready
+        ) {
+            repository.lock()
+            dispatch(AppEvent.Lock)
+        }
     }
 
     /** Apply an [AppEvent] through the merged reducer; the only writer of the gate. */
@@ -477,6 +557,10 @@ class MainActivity : ComponentActivity() {
      */
     private fun launchAegisPicker() {
         aegisImportUi.value = null
+        // D22: the app opens a system screen itself; the next onStart must not lock
+        // (with Immediate the picker's round trip would otherwise close the vault and
+        // the import would answer "Unlock the vault first").
+        skipNextLockCheck = true
         aegisPickerLauncher.launch(arrayOf("application/json", "*/*"))
     }
 

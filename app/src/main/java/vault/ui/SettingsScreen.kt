@@ -240,6 +240,15 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 SettingsSectionHeader("Magic-link senders")
+                BasicText(
+                    text = "Not connected yet",
+                    style = TextStyle(
+                        color = VaultColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
                 if (state.magicLinkSenders.isEmpty()) {
                     BasicText(
                         text = "No senders configured",
@@ -330,6 +339,15 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 SettingsSectionHeader("Gmail IMAP app password")
+                BasicText(
+                    text = "Not connected yet",
+                    style = TextStyle(
+                        color = VaultColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     verticalAlignment = Alignment.Bottom,
@@ -359,6 +377,15 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 SettingsSectionHeader("Permissions")
+                BasicText(
+                    text = "Not connected yet",
+                    style = TextStyle(
+                        color = VaultColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
                 state.permissions.forEach { row ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
