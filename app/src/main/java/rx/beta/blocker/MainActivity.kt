@@ -205,6 +205,9 @@ class MainActivity : FragmentActivity() {
      */
     private var biometricAutoPromptDone = false
 
+    /** True while a fingerprint unlock prompt is up, so two triggers can never stack two prompts. */
+    private var biometricPromptShowing = false
+
     /** Settings row state, seeded from the vault and refreshed after every change. */
     private val biometricAvailableState = MutableStateFlow(false)
     private val biometricEnabledState = MutableStateFlow(false)
@@ -540,22 +543,6 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /**
-     * The D9 check, in this order:
-     * 1. Read the timeout once (the store falls back to 5 min).
-     * 2. Ask [ForegroundLock.shouldLock] (D22 skip consumed here, if set).
-     * 3. ALWAYS reset [leftAtElapsed] and [skipNextLockCheck], whatever the answer, so a
-     *    stale value can never lock or skip a second time.
-     * 4. When it says lock and the gate is still Ready: [repository.lock] (the same path
-     *    as the Lock button: the engine mutex, the emptied list, the eventual
-     *    `lockEvents` emission) AND `dispatch(AppEvent.Lock)` immediately, so the first
-     *    frame after returning is the unlock screen, never the vault.
-     *
-     * The later `lockEvents` emission from the repository's own lock path lands on an
-     * already-Locked gate; `AppGates.reduce(Locked, Lock)` returns a fresh `Locked()`
-     * (it can only clear a stale error line), so the double event is harmless — see the
-     * report.
-     */
     // --- Phase 5B helpers (plan section 7, tasks 2 to 4, D6, D21). ---
 
     /** Zero and null the pending enroll password copy (D21). Safe to call repeatedly. */
@@ -581,6 +568,7 @@ class MainActivity : FragmentActivity() {
      */
     private fun maybeAutoPromptBiometrics(force: Boolean = false) {
         if (!activityStarted) return
+        if (biometricPromptShowing) return
         if (gate.value !is AppGate.Locked) return
         if (!force && biometricAutoPromptDone) return
         if (biometricVault.isEnabled()) {
@@ -588,7 +576,9 @@ class MainActivity : FragmentActivity() {
         } else {
             return
         }
+        biometricPromptShowing = true
         biometricVault.unlock(this) { outcome ->
+            biometricPromptShowing = false
             when (outcome) {
                 is BiometricVault.UnlockOutcome.Password ->
                     // The decrypted copy goes straight to the normal unlock path, which
@@ -615,15 +605,19 @@ class MainActivity : FragmentActivity() {
 
     /** "Enable" on the offer panel (D21): encrypt the pending copy, then it is gone. */
     private fun onBiometricEnable() {
-        val password = pendingEnrollPassword
-        if (password == null) {
+        val pending = pendingEnrollPassword
+        if (pending == null) {
             showBiometricOffer.value = false
             return
         }
-        biometricVault.enable(this, password) { result ->
-            // Whatever the outcome, the pending copy is spent; the caller (this
-            // activity) keeps ownership of the array and zeroes it.
-            clearPendingEnrollPassword()
+        // The vault gets its OWN copy and the pending one is spent at once: pressing Home
+        // while the system prompt is up zeroes the pending copy (onStop), and a late
+        // success callback must never encrypt zeros. This copy is zeroed in the callback,
+        // which the prompt always reaches (success, error or cancel).
+        val copy = pending.copyOf()
+        clearPendingEnrollPassword()
+        biometricVault.enable(this, copy) { result ->
+            copy.fill('\u0000')
             refreshBiometricSettings()
             when (result) {
                 BiometricVault.EnableResult.Failed ->
@@ -657,6 +651,22 @@ class MainActivity : FragmentActivity() {
         refreshBiometricSettings()
     }
 
+    /**
+     * The D9 check, in this order:
+     * 1. Read the timeout once (the store falls back to 5 min).
+     * 2. Ask [ForegroundLock.shouldLock] (D22 skip consumed here, if set).
+     * 3. ALWAYS reset [leftAtElapsed] and [skipNextLockCheck], whatever the answer, so a
+     *    stale value can never lock or skip a second time.
+     * 4. When it says lock and the gate is still Ready: [repository.lock] (the same path
+     *    as the Lock button: the engine mutex, the emptied list, the eventual
+     *    `lockEvents` emission) AND `dispatch(AppEvent.Lock)` immediately, so the first
+     *    frame after returning is the unlock screen, never the vault.
+     *
+     * The later `lockEvents` emission from the repository's own lock path lands on an
+     * already-Locked gate; `AppGates.reduce(Locked, Lock)` returns a fresh `Locked()`
+     * (it can only clear a stale error line), so the double event is harmless — see the
+     * report.
+     */
     private fun checkLockTimeout() {
         val timeout = settingsStore.lockTimeout
         val left = leftAtElapsed
