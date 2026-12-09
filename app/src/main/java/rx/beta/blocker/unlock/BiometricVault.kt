@@ -47,7 +47,7 @@ class BiometricVault(context: Context) {
 
     /** True when a strong (Class 3) fingerprint sensor exists and is enrolled. */
     fun isAvailable(): Boolean =
-        BiometricManager.from(appContext).canAuthenticate(BiometricManager.BIOMETRIC_STRONG) ==
+        BiometricManager.from(appContext).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS
 
     /** True when both stored blob fields exist AND the Keystore key is still there. */
@@ -60,7 +60,7 @@ class BiometricVault(context: Context) {
             .setTitle("Unlock vault")
             .setNegativeButtonText("Use password")
             .setConfirmationRequired(false)
-            .setAllowedAuthenticators(BiometricManager.BIOMETRIC_STRONG)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
     /** Outcome of an unlock attempt. [Password] hands over a CharArray the caller owns. */
@@ -133,12 +133,12 @@ class BiometricVault(context: Context) {
                     }
                 }
 
-                override fun onAuthenticationError(code: Int, message: CharSequence?) {
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     // Fixed sentence, never the system message: it can vary and may echo
                     // partial state. Cancellation codes are "cancelled", the rest "failed".
-                    if (code == BiometricPrompt.ERROR_USER_CANCELED ||
-                        code == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                        code == BiometricPrompt.ERROR_CANCELED
+                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED
                     ) {
                         wipe()
                         onDone(EnableResult.Cancelled)
@@ -209,12 +209,12 @@ class BiometricVault(context: Context) {
             }
         }
 
-        override fun onAuthenticationError(code: Int, message: CharSequence?) {
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
             // Fixed classification only. ERROR_LOCKOUT means too many attempts; the
             // user must fall back to the password.
-            if (code == BiometricPrompt.ERROR_USER_CANCELED ||
-                code == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                code == BiometricPrompt.ERROR_CANCELED
+            if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                errorCode == BiometricPrompt.ERROR_CANCELED
             ) {
                 onResult(UnlockOutcome.Cancelled)
             } else {
