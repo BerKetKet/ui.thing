@@ -116,22 +116,18 @@ class MainActivity : FragmentActivity() {
 
     private val fakeRepository by lazy { FakeVaultRepository() }
 
-    // The real path (plan task 7). filesDir/master.keepass.kdbx and cacheDir/bin (D12).
-    // master.tmp is the single temp target shared by FileLocalVaultStore and VaultEngine.save.
-    private val vaultFile by lazy { File(filesDir, "master.keepass.kdbx") }
-    private val vaultTempFile by lazy { File(filesDir, "master.tmp") }
-    private val binaryDir by lazy { File(cacheDir, "bin") }
-    private val engine by lazy {
-        VaultEngine(vaultFile, vaultTempFile, binaryDir, applicationContext.databaseLimits())
-    }
-
-    // --- Phase 2 wiring: credentials, sync parts, controller. ---
-
-    /**
-     * minSdk is 23, which is Build.VERSION_CODES.M, so the @RequiresApi(M) guard on the
-     * store is always satisfied on any device this app installs on.
-     */
-    private val credentialStore by lazy { KoofrCredentialStore(applicationContext) }
+    // Phase 6A: the engine, the sync parts and the repository now live in the process-wide
+    // AppContainer (the autofill service must share the SAME engine). These are thin
+    // getters so the rest of this file reads as before. D20: the remote path is still the
+    // test file, set inside SyncController.
+    private val container: AppContainer get() = (application as DigitalisApp).container
+    private val vaultFile: File get() = container.vaultFile
+    private val engine: VaultEngine get() = container.engine
+    private val credentialStore: KoofrCredentialStore get() = container.credentialStore
+    private val syncStateStore: PrefsSyncStateStore get() = container.syncStateStore
+    private val syncController: SyncController get() = container.syncController
+    private val syncStatus: MutableStateFlow<SyncState> get() = container.syncStatus
+    private val repository: KdbxVaultRepository get() = container.repository
 
     /**
      * True when a Koofr app password is stored. A function, not a lazy value (card 2C): it
@@ -140,59 +136,10 @@ class MainActivity : FragmentActivity() {
      */
     private fun hasStoredCredentials(): Boolean = credentialStore.load() != null
 
-    /** The base/conflict hash prefs, kept so the reset path can call [PrefsSyncStateStore.clearBase]. */
-    private val syncStateStore by lazy { PrefsSyncStateStore(getSharedPreferences("sync_state", MODE_PRIVATE)) }
-
-    /**
-     * Built ALWAYS (card 2C), not only when credentials exist: the login flow and the
-     * reset flow both need a controller that is already standing, and `canSync` (wired to
-     * the store inside the coordinator) keeps a run without stored credentials from doing
-     * anything at all. Held in the composition root, outside recomposition. D20: the
-     * remote path inside is DefaultDatabase.PATH (the test file), never the real vault.
-     */
-    private val syncController: SyncController by lazy {
-        SyncController(
-            credentialStore = credentialStore,
-            local = FileLocalVaultStore(vaultFile, vaultTempFile),
-            merger = EngineVaultMerger(engine),
-            clock = SystemSyncClock(),
-            syncStateStore = syncStateStore,
-            // Phase 3 (plan section 5): a background merge that the sync run performed
-            // updates the visible list (refreshAfterSync is a no-op while locked).
-            afterRun = { repository.refreshAfterSync() },
-        )
-    }
-
-    /**
-     * What the repository (and Settings) shows as the sync status. Card 2C: while no
-     * credentials are stored it stays "Not connected"; with credentials it follows the
-     * coordinator's real [SyncState] (the collector below), so no status is ever
-     * hardcoded here.
-     */
-    private val syncStatus = MutableStateFlow<SyncState>(SyncState.Offline("Not connected"))
-
-    /**
-     * Phase 2 task 7: syncState is the coordinator's real state while credentials exist,
-     * and "Not connected" while none are stored.
-     */
-    private val repository: KdbxVaultRepository by lazy {
-        KdbxVaultRepository(
-            engine = engine,
-            scope = lifecycleScope,
-            syncState = syncStatus,
-            // Phase 3 (plan section 5, task 1): every successful save/delete asks for a
-            // debounced sync (1.5 s, plan section 4 task 4).
-            onChanged = { syncController.requestSync() },
-        )
-    }
-
-    /** The app's front door state, per the merged AppGate model. */
-    private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
-
     // --- Phase 5B: fingerprint unlock (plan section 7, D6, D21). ---
 
     /** The fingerprint-unlock vault: Keystore key, GCM blob in prefs("unlock"). */
-    private val biometricVault: BiometricVault by lazy { BiometricVault(applicationContext) }
+    private val biometricVault: BiometricVault get() = container.biometricVault
 
     /** True between onStart and onStop; the auto prompt must not fire while stopped. */
     private var activityStarted = false
@@ -228,7 +175,7 @@ class MainActivity : FragmentActivity() {
     // --- Phase 5A: the lock timeout (plan section 7, task 5, D9, D22). ---
 
     /** The persisted settings (currently only the lock timeout, D9). */
-    private val settingsStore by lazy { SettingsStore(applicationContext) }
+    private val settingsStore: SettingsStore get() = container.settingsStore
 
     /**
      * When the app was last left with the vault open, on the monotonic
@@ -282,6 +229,11 @@ class MainActivity : FragmentActivity() {
                 hasCredentials = hasStoredCredentials(),
             )
         }
+
+        // Phase 6A (D23): an autofill unlock can leave the engine open with no activity. This
+        // activity always starts Locked (as it did when it owned a fresh engine), so close it:
+        // the owner unlocks here the normal way.
+        if (!USE_FAKE && engine.isOpen) repository.lock()
 
         // Phase 5B: seed the Settings row from the vault (no prompt, just checks).
         biometricAvailableState.value = biometricVault.isAvailable()
@@ -515,6 +467,9 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         activityStarted = true
+        // Phase 6A (D23): a screen is in front again, so the idle timer stands down.
+        container.autoLocker.foreground = true
+        container.autoLocker.disarm()
         syncController.onForeground()
         checkLockTimeout()
         // Phase 5B: the auto fingerprint prompt. The gate collector may have seen
@@ -540,6 +495,13 @@ class MainActivity : FragmentActivity() {
             leftAtElapsed = SystemClock.elapsedRealtime()
         } else {
             leftAtElapsed = null
+        }
+        // Phase 6A (D23): close the vault after the timeout even if nobody comes back to
+        // the app (Immediate: right away). Not for the Aegis picker round trip (D22): the
+        // picker is our own screen and the import needs the vault open.
+        container.autoLocker.foreground = false
+        if (gate.value == AppGate.Ready && !skipNextLockCheck) {
+            container.autoLocker.arm(settingsStore.lockTimeout)
         }
     }
 
