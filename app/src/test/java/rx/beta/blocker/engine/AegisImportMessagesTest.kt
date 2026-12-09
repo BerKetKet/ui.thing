@@ -80,9 +80,14 @@ class AegisImportMessagesTest {
         // The message types carry only Int counts; this pins the contract that no string
         // from the export can reach a message. The data class has exactly five Int
         // members and no String members.
-        val intMembers = AegisApplyResult::class.java.declaredFields.count { it.type == Int::class.java }
-        val stringMembers = AegisApplyResult::class.java.declaredFields.count { it.type == String::class.java }
-        assertEquals(5, intMembers)
-        assertEquals(0, stringMembers)
+        // Only the real instance fields count: coverage tooling can add synthetic or static
+        // members to a class, which made a plain count of declared fields brittle.
+        val members = AegisApplyResult::class.java.declaredFields
+            .filter { !it.isSynthetic && !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        assertEquals(5, members.size)
+        assertEquals(
+            true,
+            members.all { it.type == Int::class.javaPrimitiveType || it.type == Int::class.javaObjectType },
+        )
     }
 }
