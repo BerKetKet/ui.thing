@@ -60,6 +60,8 @@ data class SettingsUiState(
      */
     val biometricAvailable: Boolean = false,
     val biometricEnabled: Boolean = false,
+    /** Phase 5B: a one-line fixed-sentence note under the row (turn-on confirmation, failures). Null hides it. */
+    val biometricNote: String? = null,
 )
 
 data class SettingsCallbacks(
@@ -455,6 +457,19 @@ fun SettingsScreen(
                         onClick = callbacks.onToggleBiometrics,
                         tag = "settings_biometric_toggle",
                     )
+                    state.biometricNote?.let { note ->
+                        BasicText(
+                            text = note,
+                            style = TextStyle(
+                                color = VaultColors.TextSecondary,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Default,
+                            ),
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .testTag("settings_biometric_note"),
+                        )
+                    }
                     Spacer(modifier = Modifier.height(16.dp))
                 } else {
                     SettingsSectionHeader("Fingerprint unlock")
