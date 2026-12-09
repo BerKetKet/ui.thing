@@ -107,6 +107,28 @@ class KdbxVaultRepository(
         if (engine.isOpen) refreshEntries()
     }
 
+    /**
+     * Phase 4B: the Aegis importer's post-apply hook, the same mechanism as [save]'s
+     * success path — clear [dirty] (the import's single [VaultEngine.write] persisted),
+     * rebuild the list and request one debounced sync through [onChanged]. The importer
+     * takes the engine mutex exactly once, in its own `engine.write`; this runs after
+     * that returns, so no second lock is ever taken (constraint 6).
+     */
+    internal suspend fun onImportApplied() {
+        dirty = false
+        refreshEntries()
+        onChanged()
+    }
+
+    /**
+     * Phase 4B: the importer's failure hook, the same rule as [save]'s catch-all: the
+     * in-memory model already holds the applied changes, so they are KEPT and [dirty] is
+     * set; the next successful save writes everything. Never roll back by reloading.
+     */
+    internal fun markImportDirty() {
+        dirty = true
+    }
+
     override fun entry(id: String): Flow<EntryDetail?> = flow {
         emit(engine.read { EntryMapper.detail(it, id) })
     }
@@ -198,8 +220,11 @@ class KdbxVaultRepository(
      * UpdateEntryRunnable.nodeAction() does, then record a history item, trim the oldest
      * history, update the index and drop attachments the new version no longer uses.
      * The caller holds the engine mutex.
+     *
+     * `internal` since Phase 4B: the Aegis importer's AddOtp path reuses this exact
+     * sequence so an imported OTP goes through the same update mechanics as an edit.
      */
-    private fun updateEntryNode(database: DatabaseInfo, oldEntry: Entry, newEntry: Entry) {
+    internal fun updateEntryNode(database: DatabaseInfo, oldEntry: Entry, newEntry: Entry) {
         newEntry.addParentFrom(oldEntry)
 
         // Re-attribute history (removed in the fork to save memory; cleared and copied back).
@@ -386,8 +411,12 @@ class KdbxVaultRepository(
      * Walk (and create the missing tail of) a path below the root, AddGroupRunnable-style:
      * the descent starts from the deepest existing step, then every missing title gets a
      * fresh group created and added to the previous one, each touched on the way in.
+     *
+     * `internal` since Phase 4B: the Aegis importer's CreateEntry path reuses it to put
+     * new imported entries in the `2FA` group (creating it when missing), the same group
+     * mechanics as a manual save.
      */
-    private fun ensureGroupAt(database: DatabaseInfo, placement: GroupPlacement, existingPaths: List<List<String>>): Group {
+    internal fun ensureGroupAt(database: DatabaseInfo, placement: GroupPlacement, existingPaths: List<List<String>>): Group {
         var group = descendTo(database, placement.startPath)
         placement.create.forEach { title ->
             val info = com.kunzisoft.keepass.model.GroupInfo().apply { this.title = title }
@@ -444,8 +473,8 @@ class KdbxVaultRepository(
 
     // --- shared small helpers ---
 
-    /** Locate an entry by its UUID string, or null. */
-    private fun findEntry(database: DatabaseInfo, id: String): Entry? {
+    /** Locate an entry by its UUID string, or null. `internal` since Phase 4B (importer reuse). */
+    internal fun findEntry(database: DatabaseInfo, id: String): Entry? {
         if (id.isBlank()) return null
         val uuid = try {
             UUID.fromString(id)
@@ -467,8 +496,8 @@ class KdbxVaultRepository(
         return path.reversed()
     }
 
-    /** Every group path below the root, minus Recycle Bin and Templates (entry-rules.md). */
-    private fun visibleGroupPaths(database: DatabaseInfo): List<List<String>> {
+    /** Every group path below the root, minus Recycle Bin and Templates (entry-rules.md). `internal` since Phase 4B. */
+    internal fun visibleGroupPaths(database: DatabaseInfo): List<List<String>> {
         val root = database.rootGroup ?: return emptyList()
         val paths = mutableListOf<List<String>>()
         fun walk(group: Group, path: List<String>) {

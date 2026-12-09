@@ -64,6 +64,8 @@ data class SettingsCallbacks(
     val onSaveGmailImapPassword: (String) -> Unit,
     val onPermissionClick: (String) -> Unit,
     val onSelectLockTimeout: (String) -> Unit,
+    /** Phase 4B (plan section 6, task 4): opens the system file picker for an Aegis JSON export. */
+    val onImportAegis: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -212,6 +214,28 @@ fun SettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
+                VaultDivider()
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SettingsSectionHeader("Import Aegis JSON")
+                Spacer(modifier = Modifier.height(4.dp))
+                BasicText(
+                    text = "Delete the export file afterwards.",
+                    style = TextStyle(
+                        color = VaultColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier.padding(bottom = 6.dp).testTag("settings_import_aegis_subtitle"),
+                )
+                VaultActionButton(
+                    label = "Import Aegis JSON",
+                    style = ButtonStyle.Secondary,
+                    onClick = callbacks.onImportAegis,
+                    tag = "settings_import_aegis",
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
                 VaultDivider()
                 Spacer(modifier = Modifier.height(16.dp))
 

@@ -1,16 +1,27 @@
 package rx.beta.blocker
 
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -18,16 +29,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import rx.beta.blocker.engine.AegisImportMessages
+import rx.beta.blocker.engine.AegisImporter
 import rx.beta.blocker.engine.KdbxVaultRepository
 import rx.beta.blocker.engine.VaultEngine
 import rx.beta.blocker.engine.databaseLimits
+import rx.beta.blocker.importer.AegisImport
+import rx.beta.blocker.importer.AegisImportPlan
+import rx.beta.blocker.importer.AegisImportPlanner
+import rx.beta.blocker.importer.AegisParseResult
+import rx.beta.blocker.importer.AegisRejection
 import rx.beta.blocker.koofr.KoofrCredentialStore
 import rx.beta.blocker.koofr.KoofrLoginResult
 import rx.beta.blocker.koofr.koofrLogin
@@ -39,6 +61,7 @@ import rx.beta.blocker.sync.SystemSyncClock
 import vault.ui.AppEvent
 import vault.ui.AppGate
 import vault.ui.AppGates
+import vault.ui.ButtonStyle
 import vault.ui.FakeVaultRepository
 import vault.ui.KoofrLoginPanel
 import vault.ui.PermissionStatusRow
@@ -46,8 +69,10 @@ import vault.ui.SettingsCallbacks
 import vault.ui.SettingsUiState
 import vault.ui.SyncState
 import vault.ui.UnlockScreen
+import vault.ui.VaultActionButton
 import vault.ui.VaultClipboard
 import vault.ui.VaultColors
+import vault.ui.VaultDivider
 import vault.ui.VaultRoot
 import java.io.File
 
@@ -139,6 +164,21 @@ class MainActivity : ComponentActivity() {
 
     /** The app's front door state, per the merged AppGate model. */
     private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
+
+    // --- Phase 4B: the Aegis import flow (plan section 6, task 4). ---
+
+    /** The importer, built once on the real path (the fake path has no vault to import into). */
+    private val aegisImporter: AegisImporter by lazy { AegisImporter(engine, repository) }
+
+    /**
+     * The import flow's UI state. Counts and fixed sentences only — never a secret,
+     * issuer, account name or title (the card's rule), so showing it is always safe.
+     * `null` means "no import flow open".
+     */
+    private val aegisImportUi = MutableStateFlow<AegisImportUiState>(null)
+
+    /** True while the apply runs: a second Import tap must not apply the plan twice. */
+    private val aegisImportBusy = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -248,11 +288,31 @@ class MainActivity : ComponentActivity() {
                     onSelectLockTimeout = { option ->
                         settingsState = settingsState.copy(lockTimeout = option)
                     },
+                    onImportAegis = {
+                        // Phase 4B (plan section 6, task 4): the Settings row opens the
+                        // system file picker; the flow continues in onAegisFilePicked.
+                        launchAegisPicker()
+                    },
                 )
             }
 
             val currentGate by gate.collectAsState()
             val liveSyncStatus by syncStatus.collectAsState()
+            val importUi by aegisImportUi.collectAsState()
+
+            // The Aegis import flow's overlay (Phase 4B): a confirm panel before applying
+            // and a result line after. Counts and fixed sentences only.
+            importUi?.let { state ->
+                AegisImportPanel(
+                    state = state,
+                    busy = aegisImportBusy.collectAsState().value,
+                    onImport = {
+                        val confirm = state as? AegisImportUiState.Confirm ?: return@AegisImportPanel
+                        onAegisImportConfirmed(confirm.plan, confirm.parseFailed)
+                    },
+                    onDismiss = { aegisImportUi.value = null },
+                )
+            }
 
             when (val g = currentGate) {
                 is AppGate.Locked, AppGate.Unlocking -> UnlockScreen(
@@ -404,6 +464,112 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // --- Phase 4B: the Aegis import flow (plan section 6, task 4). ---
+
+    /**
+     * Open the system picker for a plain Aegis JSON export. `application/json` first with
+     * a `*/*` fallback (many providers type a `.json` file generically); no storage
+     * permission is asked (OpenDocument needs none).
+     */
+    private fun launchAegisPicker() {
+        aegisImportUi.value = null
+        aegisPickerLauncher.launch(arrayOf("application/json", "*/*"))
+    }
+
+    /**
+     * A picked file. The vault must be open (Settings lives behind it, but the file may
+     * have been picked mid-lock; the check is cheap). The file holds every secret, so it
+     * is read straight into the parser inside [use] (never copied anywhere, never kept:
+     * `parseStream` enforces the 5 MiB cap, D15, and the stream is closed before the
+     * result is used). Rejections map to their fixed sentences.
+     */
+    private fun onAegisFilePicked(uri: Uri?) {
+        if (uri == null) return // the picker was dismissed
+        if (!engine.isOpen) {
+            aegisImportUi.value = AegisImportUiState.Info(AegisImportMessages.LOCKED)
+            return
+        }
+        lifecycleScope.launch {
+            val parseResult = try {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    AegisImport.parseStream(stream)
+                } ?: AegisParseResult.Rejected(AegisRejection.UNSUPPORTED_FORMAT)
+            } catch (e: Exception) {
+                null
+            }
+            val result = when (parseResult) {
+                null -> AegisImportUiState.Info(AegisImportMessages.COULD_NOT_READ)
+                is AegisParseResult.Rejected ->
+                    AegisImportUiState.Info(AegisImportMessages.rejectionText(parseResult.reason))
+                is AegisParseResult.Ok -> {
+                    if (parseResult.accounts.isEmpty() && parseResult.failed == 0) {
+                        // A valid export with no TOTP accounts at all: nothing to plan.
+                        AegisImportUiState.Info("No TOTP accounts in that export")
+                    } else {
+                        val existing = aegisImporter.existingEntries()
+                        if (existing == null) {
+                            AegisImportUiState.Info(AegisImportMessages.LOCKED)
+                        } else {
+                            val plan = AegisImportPlanner.plan(parseResult.accounts, existing)
+                            // The parse's own failed accounts join the plan's ambiguous count
+                            // in the confirm line, so the owner sees every unattached account.
+                            AegisImportUiState.Confirm(plan, parseResult.failed)
+                        }
+                    }
+                }
+            }
+            aegisImportUi.value = result
+        }
+    }
+
+    /**
+     * "Import" on the confirm panel. Applies the plan (one engine write), then shows the
+     * final counts including failed and refreshes the list (the importer's post-apply
+     * hook already did the refresh and the debounced sync request). The busy guard:
+     * a second tap while applying is ignored, exactly like the Phase 3 save lesson.
+     */
+    private fun onAegisImportConfirmed(plan: AegisImportPlan, parseFailed: Int) {
+        if (aegisImportBusy.value) return
+        aegisImportBusy.value = true
+        lifecycleScope.launch {
+            val state = try {
+                val result = aegisImporter.apply(plan)
+                AegisImportUiState.Info(
+                    AegisImportMessages.resultText(
+                        result.copy(failed = result.failed + parseFailed),
+                    ),
+                )
+            } catch (e: Exception) {
+                // Fixed text only (never e.message): the engine throws fixed text, and
+                // the Phase 3 rule already kept the in-memory change inside the importer.
+                AegisImportUiState.Info(AegisImportMessages.COULD_NOT_SAVE)
+            } finally {
+                aegisImportBusy.value = false
+            }
+            aegisImportUi.value = state
+        }
+    }
+
+    /** The import flow's panel state: counts and fixed sentences only. */
+    private sealed interface AegisImportUiState {
+        /** A fixed sentence (a rejection reason, a result line, or "unlock first"). */
+        data class Info(val text: String) : AegisImportUiState
+
+        /** The plan plus the parse's failed count, awaiting the Import/Cancel decision. */
+        data class Confirm(val plan: AegisImportPlan, val parseFailed: Int) : AegisImportUiState
+    }
+
+    /**
+     * The Activity Result launcher. Registered before onStart (a `lazy` field is fine:
+     * it is only touched after onCreate through the Settings row, and
+     * `registerForActivityResult` must run during initialization — hence a field
+     * initialized at construction, not a method).
+     */
+    private val aegisPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            onAegisFilePicked(uri)
+        }
+
     /** Near-black full-screen text for Working/Error, in UnlockScreen's style. */
     @Composable
     private fun GateText(text: String) {
@@ -420,6 +586,112 @@ class MainActivity : ComponentActivity() {
                 ),
                 modifier = Modifier.padding(24.dp),
             )
+        }
+    }
+
+    /**
+     * The Aegis import overlay (Phase 4B, plan section 6 task 4): the app's flat panel
+     * style (same shape as the edit/entry panels, no Material `AlertDialog`), shown over
+     * whatever is behind it. Two shapes: [AegisImportUiState.Confirm] shows the plan's
+     * counts with Cancel / Import; [AegisImportUiState.Info] shows one fixed sentence
+     * with a single Close. Counts and fixed sentences only — never a secret, issuer,
+     * account name or title (the card's rule). Import ignores taps while [busy] (the
+     * Phase 3 duplicate-tap lesson).
+     */
+    @Composable
+    private fun AegisImportPanel(
+        state: AegisImportUiState,
+        busy: Boolean,
+        onImport: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        val panelShape = RoundedCornerShape(16.dp)
+        val isConfirm = state is AegisImportUiState.Confirm
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(VaultColors.Scrim)
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .testTag("aegis_import_scrim"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .background(VaultColors.Panel, panelShape)
+                    .border(1.dp, VaultColors.Divider, panelShape)
+                    .padding(16.dp)
+                    .testTag("aegis_import_panel"),
+            ) {
+                BasicText(
+                    text = if (isConfirm) "Import Aegis export" else "Aegis import",
+                    style = TextStyle(
+                        color = VaultColors.Text,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Default,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                VaultDivider()
+                Spacer(modifier = Modifier.height(12.dp))
+                BasicText(
+                    text = when (val s = state) {
+                        is AegisImportUiState.Confirm -> AegisImportMessages.confirmText(s.plan)
+                        is AegisImportUiState.Info -> s.text
+                    },
+                    style = TextStyle(
+                        color = VaultColors.Text,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier.testTag("aegis_import_message"),
+                )
+                if (isConfirm) {
+                    BasicText(
+                        text = "The export stays on your device. Delete it afterwards.",
+                        style = TextStyle(
+                            color = VaultColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                if (isConfirm) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        VaultActionButton(
+                            label = "Cancel",
+                            style = ButtonStyle.Secondary,
+                            enabled = !busy,
+                            onClick = onDismiss,
+                            tag = "aegis_import_cancel",
+                            modifier = Modifier.weight(1f),
+                        )
+                        VaultActionButton(
+                            label = if (busy) "Importing..." else "Import",
+                            style = ButtonStyle.Accent,
+                            enabled = !busy,
+                            onClick = onImport,
+                            tag = "aegis_import_confirm",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    VaultActionButton(
+                        label = "Close",
+                        style = ButtonStyle.Secondary,
+                        onClick = onDismiss,
+                        tag = "aegis_import_close",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
     }
 }
