@@ -470,7 +470,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Open the system picker for a plain Aegis JSON export. `application/json` first with
-     * a `*/*` fallback (many providers type a `.json` file generically); no storage
+     * the any-type wildcard as a fallback (many providers type a `.json` file generically); no storage
      * permission is asked (OpenDocument needs none).
      */
     private fun launchAegisPicker() {
