@@ -198,11 +198,12 @@ class AegisImporter(
     }
 
     /** Depth-first walk of visible entries (Recycle Bin and Templates skipped). */
-    private inline fun walkVisible(
+    private fun walkVisible(
         database: DatabaseInfo,
         group: com.kunzisoft.keepass.database.element.Group,
         visit: (Entry) -> Unit,
     ) {
+        // Not inline: Kotlin forbids recursive inline functions.
         group.getChildEntries().forEach { entry -> visit(entry) }
         group.getChildGroups().forEach { child ->
             if (database.groupIsInRecycleBin(child) || database.groupIsInTemplates(child)) return@forEach

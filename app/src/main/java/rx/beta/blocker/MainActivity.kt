@@ -38,8 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import rx.beta.blocker.engine.AegisImportMessages
 import rx.beta.blocker.engine.AegisImporter
 import rx.beta.blocker.engine.KdbxVaultRepository
@@ -175,7 +177,7 @@ class MainActivity : ComponentActivity() {
      * issuer, account name or title (the card's rule), so showing it is always safe.
      * `null` means "no import flow open".
      */
-    private val aegisImportUi = MutableStateFlow<AegisImportUiState>(null)
+    private val aegisImportUi = MutableStateFlow<AegisImportUiState?>(null)
 
     /** True while the apply runs: a second Import tap must not apply the plan twice. */
     private val aegisImportBusy = MutableStateFlow(false)
@@ -491,9 +493,12 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             val parseResult = try {
-                contentResolver.openInputStream(uri)?.use { stream ->
-                    AegisImport.parseStream(stream)
-                } ?: AegisParseResult.Rejected(AegisRejection.UNSUPPORTED_FORMAT)
+                // Up to 5 MiB of reading and parsing: off the main thread.
+                withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        AegisImport.parseStream(stream)
+                    } ?: AegisParseResult.Rejected(AegisRejection.UNSUPPORTED_FORMAT)
+                }
             } catch (e: Exception) {
                 null
             }
