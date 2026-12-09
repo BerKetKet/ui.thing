@@ -302,20 +302,6 @@ class MainActivity : ComponentActivity() {
             val liveSyncStatus by syncStatus.collectAsState()
             val importUi by aegisImportUi.collectAsState()
 
-            // The Aegis import flow's overlay (Phase 4B): a confirm panel before applying
-            // and a result line after. Counts and fixed sentences only.
-            importUi?.let { state ->
-                AegisImportPanel(
-                    state = state,
-                    busy = aegisImportBusy.collectAsState().value,
-                    onImport = {
-                        val confirm = state as? AegisImportUiState.Confirm ?: return@AegisImportPanel
-                        onAegisImportConfirmed(confirm.plan, confirm.parseFailed)
-                    },
-                    onDismiss = { aegisImportUi.value = null },
-                )
-            }
-
             when (val g = currentGate) {
                 is AppGate.Locked, AppGate.Unlocking -> UnlockScreen(
                     gate = g,
@@ -346,6 +332,22 @@ class MainActivity : ComponentActivity() {
                         is AppGate.Error -> g.message
                         else -> ""
                     },
+                )
+            }
+
+            // The Aegis import flow's overlay (Phase 4B): a confirm panel before applying
+            // and a result line after. Counts and fixed sentences only. It must come AFTER
+            // the gate screens: siblings in setContent stack in order, so a panel emitted
+            // first would be drawn underneath the full-screen vault and never be seen.
+            importUi?.let { state ->
+                AegisImportPanel(
+                    state = state,
+                    busy = aegisImportBusy.collectAsState().value,
+                    onImport = {
+                        val confirm = state as? AegisImportUiState.Confirm ?: return@AegisImportPanel
+                        onAegisImportConfirmed(confirm.plan, confirm.parseFailed)
+                    },
+                    onDismiss = { aegisImportUi.value = null },
                 )
             }
         }
