@@ -44,7 +44,7 @@ class PasswordBytesTest {
         val chars = StringBuilder().apply {
             repeat(256) { i ->
                 when (i % 4) {
-                    0 -> append('a' + 'z' - 'a' - (i % 26))
+                    0 -> append('a' + (i % 26))
                     1 -> append('0' + (i % 10))
                     2 -> append('ä')
                     3 -> append('✓')

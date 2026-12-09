@@ -35,7 +35,7 @@ object PasswordBytes {
         val backing = ByteArray(maxOf(4, chars.size * 3))
         val output = ByteBuffer.wrap(backing)
         val result = encoder.encode(CharBuffer.wrap(chars), output, true)
-        if (!result.isUnderflow || encoder.flush(output).isUnderflow) {
+        if (!result.isUnderflow || !encoder.flush(output).isUnderflow) {
             // Not reachable with the sizing above; fail loud rather than truncate.
             error("PasswordBytes.encode: unexpected coder result")
         }
@@ -53,7 +53,7 @@ object PasswordBytes {
         val backing = CharArray(maxOf(2, bytes.size))
         val output = CharBuffer.wrap(backing)
         val result = decoder.decode(ByteBuffer.wrap(bytes), output, true)
-        if (!result.isUnderflow || decoder.flush(output).isUnderflow) {
+        if (!result.isUnderflow || !decoder.flush(output).isUnderflow) {
             // Not reachable with the sizing above; fail loud rather than truncate.
             error("PasswordBytes.decode: unexpected coder result")
         }
