@@ -64,5 +64,9 @@ dependencies {
   implementation(libs.retrofit)
   implementation(libs.retrofit.converter.gson)
 
+  // Biometric unlock (Phase 5B, plan section 7 task 1, D6): BiometricPrompt needs a
+  // FragmentActivity and brings androidx.fragment transitively.
+  implementation(libs.androidx.biometric)
+
   testImplementation(libs.junit)
 }

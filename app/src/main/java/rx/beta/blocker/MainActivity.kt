@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -56,6 +55,7 @@ import rx.beta.blocker.importer.AegisRejection
 import rx.beta.blocker.koofr.KoofrCredentialStore
 import rx.beta.blocker.koofr.KoofrLoginResult
 import rx.beta.blocker.koofr.koofrLogin
+import androidx.fragment.app.FragmentActivity
 import rx.beta.blocker.sync.EngineVaultMerger
 import rx.beta.blocker.sync.FileLocalVaultStore
 import rx.beta.blocker.sync.PrefsSyncStateStore
@@ -92,7 +92,12 @@ private const val USE_FAKE = false
  */
 private const val WRONG_KOOFR_PASSWORD = "Wrong Koofr password"
 
-class MainActivity : ComponentActivity() {
+// Phase 5B (plan section 7 task 1, D6): BiometricPrompt needs a FragmentActivity. This
+// is a pure base-class swap: androidx.fragment.app.FragmentActivity extends
+// androidx.activity.ComponentActivity, so setContent, enableEdgeToEdge,
+// registerForActivityResult and lifecycleScope keep working unchanged (verified: nothing
+// else in this file names the old base, and no member of ComponentActivity was overridden).
+class MainActivity : FragmentActivity() {
 
     private val vaultClipboard by lazy { VaultClipboard(applicationContext) }
 
