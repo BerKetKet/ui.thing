@@ -69,6 +69,8 @@ data class SettingsUiState(
     val autofillEnabled: Boolean = false,
     /** Phase 6B: one fixed sentence when the device cannot open autofill settings. Null hides it. */
     val autofillNote: String? = null,
+    /** Phase 6C (D27): the one-line lock diagnostic. Empty hides it. */
+    val lockDiagnostic: String = "",
 )
 
 data class SettingsCallbacks(

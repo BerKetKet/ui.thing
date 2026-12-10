@@ -178,7 +178,7 @@ class DigitalisAutofillService : AutofillService() {
         // the reference when there is one (6B), of the USERNAME node when there is not
         // (6C username-only). If the username and password nodes do not share one origin,
         // fill nothing.
-        val originKey = fields.passwordKey ?: fields.usernameKey
+        val originKey = fields.passwordKey ?: fields.usernameKey ?: return null
         val webDomain = screen.domainOf(originKey)
         val webScheme = screen.schemeOf(originKey)
         if (fields.passwordKey != null && fields.usernameKey != null &&
