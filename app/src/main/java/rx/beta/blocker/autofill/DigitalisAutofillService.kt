@@ -114,10 +114,23 @@ class DigitalisAutofillService : AutofillService() {
         val fillableIds = listOfNotNull(usernameId, passwordId).toTypedArray()
         if (fillableIds.isEmpty()) return null
 
+        // The target's web origin is the origin of the nodes we would FILL, never "the first
+        // domain anywhere on the page": a legitimate page can embed a hostile iframe, and
+        // the framework reports each node's own origin. If the username and password nodes
+        // do not share one origin, fill nothing.
+        val passwordKey = fields.passwordKey ?: return null
+        val webDomain = screen.domainOf(passwordKey)
+        val webScheme = screen.schemeOf(passwordKey)
+        if (fields.usernameKey != null &&
+            (screen.domainOf(fields.usernameKey) != webDomain ||
+                screen.schemeOf(fields.usernameKey) != webScheme)
+        ) {
+            return null
+        }
         val target = FillTarget(
             packageName = screen.packageName,
-            webDomain = screen.webDomain,
-            webScheme = screen.webScheme,
+            webDomain = webDomain,
+            webScheme = webScheme,
         )
 
         // 4. Locked: ONE response-level authentication row. It leaks nothing about
@@ -155,56 +168,60 @@ class DigitalisAutofillService : AutofillService() {
 
     // --- the AssistStructure walk ---
 
-    /** One walked screen: flat FieldNodes in document order plus the target data. */
+    /** One walked screen: flat FieldNodes in document order plus each node's own web origin. */
     private class Screen(
         val packageName: String?,
-        val webDomain: String?,
-        val webScheme: String?,
         val nodes: List<FieldNode>,
         val ids: List<AutofillId?>,
+        val domains: List<String?>,
+        val schemes: List<String?>,
     ) {
         fun idOf(key: Int?): AutofillId? = key?.let { ids.getOrNull(it) }
+        fun domainOf(key: Int): String? = domains.getOrNull(key)
+        fun schemeOf(key: Int): String? = schemes.getOrNull(key)
     }
 
     /**
      * Walk every window and view node depth-first, bounded by [maxNodes]. Builds a
-     * FieldNode for every node with a non-null autofillId, and collects the target:
-     * the package from the structure's activity component, and the FIRST non-blank
-     * webDomain/webScheme pair found on any node (browsers report them on the WebView
-     * node, not per field).
+     * FieldNode for every node with a non-null autofillId. Each node gets its OWN web
+     * origin: the node's webDomain and webScheme when it reports one, otherwise the
+     * nearest ancestor's (a frame's fields belong to the frame's origin, not the page's).
      */
     private fun walk(structure: AssistStructure): Screen? {
         val packageName = structure.activityComponent?.packageName
-        var webDomain: String? = null
-        var webScheme: String? = null
         val nodes = mutableListOf<FieldNode>()
         val ids = mutableListOf<AutofillId?>()
+        val domains = mutableListOf<String?>()
+        val schemes = mutableListOf<String?>()
         var visited = 0
         for (w in 0 until structure.windowNodeCount) {
             val root = structure.getWindowNodeAt(w).rootViewNode
-            visited = walkNode(root, visited, nodes, ids) { domain, scheme ->
-                if (webDomain.isNullOrBlank() && !domain.isNullOrBlank()) {
-                    webDomain = domain
-                    webScheme = scheme
-                }
-            }
+            visited = walkNode(root, visited, nodes, ids, domains, schemes, null, null)
             if (visited > maxNodes) return null
         }
-        return Screen(packageName, webDomain, webScheme, nodes, ids)
+        return Screen(packageName, nodes, ids, domains, schemes)
     }
 
-    /** Depth-first node walk, returning the new visit count. [onWeb] takes (domain, scheme). */
+    /** Depth-first node walk, returning the new visit count. */
     private fun walkNode(
         node: AssistStructure.ViewNode,
         visited: Int,
         nodes: MutableList<FieldNode>,
         ids: MutableList<AutofillId?>,
-        onWeb: (String?, String?) -> Unit,
+        domains: MutableList<String?>,
+        schemes: MutableList<String?>,
+        inheritedDomain: String?,
+        inheritedScheme: String?,
     ): Int {
         if (visited > maxNodes) return visited
+        val ownDomain = node.webDomain?.takeIf { it.isNotBlank() }
+        val domain = ownDomain ?: inheritedDomain
+        val scheme = if (ownDomain != null) node.webScheme else inheritedScheme
         val id = node.autofillId
         if (id != null) {
             ids.add(id)
+            domains.add(domain)
+            schemes.add(scheme)
             nodes.add(
                 FieldNode(
                     key = ids.size - 1,
@@ -221,10 +238,9 @@ class DigitalisAutofillService : AutofillService() {
                 ),
             )
         }
-        onWeb(node.webDomain, node.webScheme)
         var count = visited + 1
         for (i in 0 until node.childCount) {
-            count = walkNode(node.getChildAt(i), count, nodes, ids, onWeb)
+            count = walkNode(node.getChildAt(i), count, nodes, ids, domains, schemes, domain, scheme)
             if (count > maxNodes) return count
         }
         return count

@@ -68,8 +68,9 @@ object EntryMatcher {
         }
         // WEB target: an androidapp entry never matches, whatever its tail.
         if (isAndroidAppUrlPrefix(entryUrl)) return false
-        val scheme = target.webScheme?.trim()?.lowercase()
-            ?: "https" // a browser that reports no scheme is assumed to be https
+        // D25: https only, and fail closed. A browser that reports no scheme gets no fill;
+        // if a browser you use needs it, relax this knowingly, not by default.
+        val scheme = target.webScheme?.trim()?.lowercase() ?: return false
         val domain = stripWww(target.webDomain.trim().lowercase())
         if (domain.isBlank()) return false
         // https only, except the page itself is localhost over http (a developer's

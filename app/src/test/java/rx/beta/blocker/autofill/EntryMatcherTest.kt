@@ -186,4 +186,9 @@ class EntryMatcherTest {
         // A page that is a subdomain of the stripped target host still matches.
         assertTrue(EntryMatcher.matches(web("www.example.com"), "https://example.com"))
     }
+
+    @Test fun aBrowserThatReportsNoSchemeNeverMatches() {
+        // D25: https only, fail closed. A missing scheme is not "probably https".
+        assertFalse(EntryMatcher.matches(web("example.com", scheme = null), "https://example.com"))
+    }
 }

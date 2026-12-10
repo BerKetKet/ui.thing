@@ -102,7 +102,7 @@ class AutofillAuthActivity : FragmentActivity() {
         // non-deprecated form on API 33+ (the old override still works, but the
         // callback avoids the deprecation warning on a 33+ build).
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
-            override fun onHandleBackPressed() {
+            override fun handleOnBackPressed() {
                 finishCanceled()
             }
         })
@@ -259,7 +259,7 @@ class AutofillAuthActivity : FragmentActivity() {
         finish()
     }
 
-    private companion object {
+    companion object {
         const val EXTRA_PACKAGE = "rx.beta.blocker.autofill.PACKAGE"
         const val EXTRA_WEB_DOMAIN = "rx.beta.blocker.autofill.WEB_DOMAIN"
         const val EXTRA_WEB_SCHEME = "rx.beta.blocker.autofill.WEB_SCHEME"
