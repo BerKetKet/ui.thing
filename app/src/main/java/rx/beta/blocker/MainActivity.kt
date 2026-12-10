@@ -182,18 +182,23 @@ class MainActivity : FragmentActivity() {
     private val lockDiagnosticState = MutableStateFlow("")
 
     /**
-     * Phase 6C (D27): the reason a lock path already recorded, so the lockEvents
+     * Phase 6C (D27): when a lock path last recorded its reason, so the lockEvents
      * collector (which fires for EVERY lock, including the button's) does not
-     * overwrite a reason that a lock path recorded moments before. Null means "the
-     * event is the Lock button's" — the button has no code path of its own here, its
-     * lock arrives only as this event.
+     * overwrite it. A lock event with no recent record is the Lock button's: the
+     * button has no code path of its own here, its lock arrives only as this event.
      */
     @Volatile
-    private var pendingLockReason: LockDiagnosticFormat.Reason? = null
+    private var lastRecordedAt: Long = Long.MIN_VALUE
 
-    /** Record a lock reason once, set the pending marker, refresh the line. */
+    /**
+     * Record a lock reason once, stamp the time, refresh the line. The stamp (not a
+     * flag) is what the collector checks: some recorded locks never emit a
+     * lockEvents event (a direct engine close) or emit before the collector exists
+     * (the AppStart close in onCreate), and a flag would then stay set and swallow
+     * the next real Lock-button record.
+     */
     private fun recordLock(reason: LockDiagnosticFormat.Reason) {
-        pendingLockReason = reason
+        lastRecordedAt = SystemClock.elapsedRealtime()
         lockDiagnostics.record(reason)
         lockDiagnosticState.value = lockDiagnostics.summary()
     }
@@ -334,9 +339,8 @@ class MainActivity : FragmentActivity() {
                 // it arrives only as this event — so when no reason was recorded just
                 // before (a timeout, the timer or a settings action recorded theirs
                 // ahead of their repository.lock() call), this lock is the button's.
-                val recorded = pendingLockReason
-                pendingLockReason = null
-                if (recorded == null) {
+                val recent = SystemClock.elapsedRealtime() - lastRecordedAt < 2_000L
+                if (!recent) {
                     lockDiagnostics.record(LockDiagnosticFormat.Reason.Button)
                 }
                 lockDiagnosticState.value = lockDiagnostics.summary()
