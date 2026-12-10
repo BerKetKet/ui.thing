@@ -10,7 +10,10 @@ android {
 
   defaultConfig {
     applicationId = "rx.beta.blocker"
-    minSdk = 23
+    // Phase 6B (D24): raised from 23. The only devices are Android 13 and 16; the
+    // autofill framework starts at API 26 and ViewNode.getWebScheme needs 28, so a
+    // lower floor would only add version guards on every autofill call.
+    minSdk = 28
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 6B (D25): the autofill service's system metadata. The settingsActivity is
+     where Android's autofill settings deep-link lands (the "Autofill service" row in
+     the app's own Settings opens the same screen through
+     Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, not through this attribute). -->
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="rx.beta.blocker.MainActivity" />

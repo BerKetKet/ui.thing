@@ -62,6 +62,13 @@ data class SettingsUiState(
     val biometricEnabled: Boolean = false,
     /** Phase 5B: a one-line fixed-sentence note under the row (turn-on confirmation, failures). Null hides it. */
     val biometricNote: String? = null,
+    /**
+     * Phase 6B: whether Digitalis is the system's autofill service right now. Defaulted
+     * so nothing else breaks; the host seeds and refreshes it from AutofillStatus.
+     */
+    val autofillEnabled: Boolean = false,
+    /** Phase 6B: one fixed sentence when the device cannot open autofill settings. Null hides it. */
+    val autofillNote: String? = null,
 )
 
 data class SettingsCallbacks(
@@ -80,6 +87,11 @@ data class SettingsCallbacks(
      * unlock); turning off wipes key and blob. The host activity owns the vault object.
      */
     val onToggleBiometrics: () -> Unit = {},
+    /**
+     * Phase 6B: opens the system's autofill settings (choose-provider screen). The
+     * host catches ActivityNotFoundException and shows a fixed sentence instead.
+     */
+    val onOpenAutofillSettings: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -482,6 +494,47 @@ fun SettingsScreen(
                             fontFamily = FontFamily.Default,
                         ),
                         modifier = Modifier.padding(bottom = 16.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SettingsSectionHeader("Autofill service")
+                Spacer(modifier = Modifier.height(4.dp))
+                BasicText(
+                    text = if (state.autofillEnabled) {
+                        "On. Digitalis is your autofill service."
+                    } else {
+                        "Off. Tap to make Digitalis your autofill service."
+                    },
+                    style = TextStyle(
+                        color = VaultColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Default,
+                    ),
+                    modifier = Modifier
+                        .padding(bottom = 6.dp)
+                        .testTag("settings_autofill_subtitle"),
+                )
+                if (!state.autofillEnabled) {
+                    VaultActionButton(
+                        label = "Open settings",
+                        style = ButtonStyle.Secondary,
+                        onClick = callbacks.onOpenAutofillSettings,
+                        tag = "settings_autofill_open",
+                    )
+                }
+                state.autofillNote?.let { note ->
+                    BasicText(
+                        text = note,
+                        style = TextStyle(
+                            color = VaultColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .testTag("settings_autofill_note"),
                     )
                 }
 

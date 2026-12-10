@@ -26,6 +26,36 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Phase 6B (D25): the autofill fill path. The service is bound by the system
+             only (BIND_AUTOFILL_SERVICE is a signature-protected permission), and the
+             settingsActivity in autofill_service_config.xml points at MainActivity.
+             The auth activity is launched by the framework's authentication
+             IntentSender, never exported, and kept out of Recents so an autofill
+             unlock never appears in the task switcher. It carries the autofill ids
+             in its intent extras, so it must not be singleTask or anything that
+             would collapse two different fills into one instance:
+             taskAffinity="" keeps it out of the main task entirely (launching it must
+             never pull the vault UI to the front), and the default launchMode
+             (standard) lets the system stack a fresh instance per fill. -->
+        <activity
+            android:name=".autofill.AutofillAuthActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Digitalis" />
+        <service
+            android:name=".autofill.DigitalisAutofillService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service_config" />
+        </service>
     </application>
 
 </manifest>
