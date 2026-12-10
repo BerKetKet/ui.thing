@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 6B (D25): the RemoteViews row for the autofill dropdown and the locked
+     authentication row. RemoteViews inflate only a small set of view classes, so this
+     is a plain vertical LinearLayout with two TextViews (the framework applies it
+     through RemoteViews.setTextViewText). Flat near-black, no ripple, no animation,
+     the same palette as the app: panel #161616, text #E8E8E8, secondary #8C8C8C. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/autofill_item_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#161616"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/autofill_item_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#E8E8E8"
+        android:textSize="16sp" />
+
+    <TextView
+        android:id="@+id/autofill_item_username"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#8C8C8C"
+        android:textSize="13sp" />
+</LinearLayout>
