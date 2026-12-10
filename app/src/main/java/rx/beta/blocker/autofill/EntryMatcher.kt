@@ -95,6 +95,19 @@ object EntryMatcher {
             )
             .take(MAX_DATASETS)
 
+    /**
+     * Phase 6C: [pickMatches]'s order with the [preferredId] entry moved to the front,
+     * so the second page of a login flow offers the entry chosen on the first page
+     * first. The preferred entry is only PROMOTED when it is already among the
+     * matches: no entry is added, none is removed, no duplicates appear, and a null
+     * or unknown preferredId leaves the list exactly as it was.
+     */
+    fun orderWithPreferred(matches: List<UrlEntry>, preferredId: String?): List<UrlEntry> {
+        if (preferredId == null) return matches
+        val preferred = matches.firstOrNull { it.id == preferredId } ?: return matches
+        return listOf(preferred) + matches.filterNot { it.id == preferredId }
+    }
+
     // --- host parsing, by hand ---
 
     /**

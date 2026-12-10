@@ -20,9 +20,16 @@ data class FieldNode(
 )
 
 /**
- * The fields to fill, by [FieldNode.key]. v1 (D25) fills nothing for a screen with no
- * password field — a pure username screen gets no dataset — so [usernameKey] can be
- * null only when [passwordKey] is null too.
+ * The fields to fill, by [FieldNode.key] (Phase 6C).
+ *
+ * Three cases:
+ * - a password field (with or without a username): [passwordKey] is not null;
+ * - a USERNAME-ONLY result: [passwordKey] is null and [usernameKey] is not null. This
+ *   is allowed ONLY under the strict Phase 6C rule (a focused, visible, clearly
+ *   signalled username field — see [FieldClassifier.classify]): pages that ask for
+ *   the email first and the password on the next page must offer an entry, but a
+ *   search box must not;
+ * - no result: both null, the caller offers nothing.
  */
 data class Fields(
     val usernameKey: Int?,
@@ -80,18 +87,81 @@ object FieldClassifier {
     private const val HINT_USERNAME = "username"
     private const val HINT_EMAIL_ADDRESS = "emailAddress"
 
+    /** The sign-up hint the framework defines for a new username (Phase 6C). */
+    private const val HINT_NEW_USERNAME = "newUsername"
+
     private val PASSWORD_AUTOCOMPLETE = listOf("current-password", "new-password")
     private val USERNAME_AUTOCOMPLETE = listOf("username", "email")
     private val USERNAME_ID_HINT_TOKENS = listOf("user", "email", "login", "account")
 
     /**
-     * Classify [nodes] (document order, as the caller walked them). The result is null
-     * only when no password field is found: v1 fills nothing for pure username screens.
+     * Classify [nodes] (document order, as the caller walked them). Three outcomes:
+     *
+     * 1. A password field exists: exactly the 6B behavior (username = the nearest
+     *    signalled or plain text field before it). [Fields.passwordKey] not null.
+     * 2. NO password field (Phase 6C): a username-only result is returned ONLY when
+     *    some node is a VISIBLE, FOCUSED field with a CLEAR username signal — hint
+     *    `username`, `emailAddress` or `newUsername`; htmlAutocomplete containing
+     *    `username` or `email`; htmlType `email`; an inputType with the email-address
+     *    variation; or an idEntry or hint containing `user`, `email`, `login` or
+     *    `account`. A generic focused text field (a search box) yields null, and an
+     *    unfocused username field yields null: the owner tapped the field, so the
+     *    focused one is the only one that can mean "fill me".
+     * 3. Anything else: null (nothing to offer).
+     *
+     * A consumer of a username-only result fills ONLY the username; the "no result"
+     * case still means "offer nothing" exactly as in 6B.
      */
     fun classify(nodes: List<FieldNode>): Fields? {
-        val password = pickPasswordField(nodes) ?: return null
-        val username = pickUsernameField(nodes, password)
-        return Fields(usernameKey = username?.key, passwordKey = password.key)
+        val password = pickPasswordField(nodes)
+        if (password != null) {
+            // Case 1: the full 6B behavior, unchanged.
+            val username = pickUsernameField(nodes, password)
+            return Fields(usernameKey = username?.key, passwordKey = password.key)
+        }
+        // Case 2: username-only, under the strict rule.
+        val username = pickStandaloneUsernameField(nodes) ?: return null
+        return Fields(usernameKey = username.key, passwordKey = null)
+    }
+
+    /**
+     * The Phase 6C username-only pick: VISIBLE and FOCUSED, with a clear username
+     * signal (the newUsername hint and the email htmlType join the 6B signal list,
+     * because a standalone email page labels its field that way). Several candidates:
+     * the focused one that carries a signal; if several are focused and signalled
+     * (impossible in a real view tree, but guarded anyway) the first in document
+     * order wins. A focused field with NO signal is not enough — that is the search
+     * box rule — and an unfocused signalled field is not enough either.
+     */
+    private fun pickStandaloneUsernameField(nodes: List<FieldNode>): FieldNode? =
+        nodes
+            .filter { it.visible && it.focused && isUsernameOnlySignalField(it) }
+            .minByOrNull { it.key }
+
+    /** The username-only signals (Phase 6C, the card's list). */
+    private fun isUsernameOnlySignalField(node: FieldNode): Boolean {
+        if (node.autofillHints.any {
+                it.equals(HINT_USERNAME, ignoreCase = true) ||
+                    it.equals(HINT_EMAIL_ADDRESS, ignoreCase = true) ||
+                    it.equals(HINT_NEW_USERNAME, ignoreCase = true)
+            }
+        ) {
+            return true
+        }
+        val autocomplete = node.htmlAutocomplete
+        if (autocomplete != null &&
+            USERNAME_AUTOCOMPLETE.any { autocomplete.contains(it, ignoreCase = true) }
+        ) {
+            return true
+        }
+        if (node.htmlType.equals("email", ignoreCase = true)) return true
+        if ((node.inputType and 0x0F) == INPUT_CLASS_TEXT &&
+            (node.inputType and 0xF0) == INPUT_VARIATION_EMAIL_ADDRESS
+        ) {
+            return true
+        }
+        val idText = ((node.idEntry ?: "") + " " + (node.hint ?: "")).lowercase()
+        return USERNAME_ID_HINT_TOKENS.any { idText.contains(it) }
     }
 
     /** The password field: the focused one wins when several exist (D25). */

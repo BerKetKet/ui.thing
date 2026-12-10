@@ -78,7 +78,11 @@ class AppContainer(private val app: Application) {
             scope = scope,
             syncState = syncStatus,
             // Phase 3: every successful save/delete asks for a debounced sync (1.5 s).
-            onChanged = { syncController.requestSync() },
+            onChanged = {
+                // Phase 6C review: a save or delete makes the autofill URL index stale.
+                rx.beta.blocker.autofill.AutofillIndex.clear()
+                syncController.requestSync()
+            },
         )
     }
 

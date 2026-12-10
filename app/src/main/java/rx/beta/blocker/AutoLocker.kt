@@ -27,16 +27,42 @@ import vault.ui.LockTimeout
 class AutoLocker(private val lock: () -> Unit) {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val task = Runnable { lock() }
+
+    /**
+     * Phase 6C (D27): the reason THIS timer was armed with (Timer or Immediate), and
+     * the optional hook the app assigns at startup so the firing lock is recorded in
+     * the diagnostic. AutoLocker knows which of the two it is firing, so it records
+     * the reason itself; the hook exists because AppContainer (which builds this
+     * class) is out of scope for this card and cannot build a LockDiagnostics.
+     */
+    @Volatile
+    private var armedReason: String? = null
+
+    /** Set by MainActivity once at startup: receives the reason word when the timer fires. */
+    @Volatile
+    var onLockFired: ((reason: String) -> Unit)? = null
+
+    private val task = Runnable {
+        val reason = armedReason ?: "Timer"
+        onLockFired?.invoke(reason)
+        lock()
+    }
 
     /** True between the activity's onStart and onStop. Set by the activity only. */
     @Volatile
     var foreground: Boolean = false
 
+    /**
+     * Arm the idle lock. [reason] is the D27 word for the diagnostic when it fires
+     * ("Timer" or "Immediate"); the card's rule is that AutoLocker records which one
+     * it is, so the CALLER only passes the timeout — the reason is derived from it
+     * (LockTimeout.Immediate is "Immediate", anything with a delay is "Timer").
+     */
     fun arm(timeout: LockTimeout) {
         disarm()
         if (foreground) return
         val ms = timeout.millis ?: return
+        armedReason = if (ms == 0L) "Immediate" else "Timer"
         handler.postDelayed(task, ms)
     }
 

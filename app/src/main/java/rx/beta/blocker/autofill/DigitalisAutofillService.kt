@@ -9,6 +9,7 @@ import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
+import android.service.autofill.FillEventHistory
 import android.service.autofill.FillContext
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
@@ -54,7 +55,38 @@ class DigitalisAutofillService : AutofillService() {
 
     private val container get() = (application as DigitalisApp).container
 
-    override fun onConnected() = Unit
+    /**
+     * The card's requirement: keep the flow memory and the URL index alive across
+     * service instances. AutofillIndex.observeLocks is idempotent, so calling it on
+     * every connect only ever starts one collector per process.
+     */
+    /**
+     * The card's requirement: the flow memory and the URL index live across service
+     * instances. AutofillIndex.observeLocks is idempotent (one collector per process).
+     *
+     * The process may also START here (the owner taps a login field without opening
+     * the app), so the D27 diagnostic's process-start half and the AutoLocker reason
+     * hook are seeded here too — guarded so MainActivity's identical wiring (the
+     * richer path) simply overwrites this fallback when the app runs.
+     */
+    override fun onConnected() {
+        AutofillIndex.observeLocks(container)
+        // D27: when the process starts HERE, this is the process-start record; when
+        // the app already ran, this is a no-op refresh of the same process's record.
+        rx.beta.blocker.unlock.LockDiagnostics(applicationContext).recordProcessStart()
+        if (container.autoLocker.onLockFired == null) {
+            val diagnostics = rx.beta.blocker.unlock.LockDiagnostics(applicationContext)
+            container.autoLocker.onLockFired = { reasonWord: String ->
+                diagnostics.record(
+                    if (reasonWord == "Immediate") {
+                        rx.beta.blocker.unlock.LockDiagnosticFormat.Reason.Immediate
+                    } else {
+                        rx.beta.blocker.unlock.LockDiagnosticFormat.Reason.Timer
+                    },
+                )
+            }
+        }
+    }
 
     override fun onDisconnected() = Unit
 
@@ -71,6 +103,31 @@ class DigitalisAutofillService : AutofillService() {
     ) {
         val signal = CancellationSignal()
         cancellationSignal.setOnCancelListener { signal.cancel() }
+        // Phase 6C: the flow memory. The events describe what the owner did with the
+        // PREVIOUS response, and AutofillFlow.lastKey is the site that response was
+        // for, so a DATASET_SELECTED there remembers the chosen entry for that site.
+        // If the history is unavailable (the method needs the service to be the
+        // selected one; on API 36 it is deprecated but still functional), nothing is
+        // remembered and the ordering simply stays alphabetical — never an error.
+        try {
+            // getFillEventHistory is deprecated in API 36 (its replacement covers
+            // passkey-era flows we do not use); on 28-35 it is the only form, and on
+            // 36 it still works. The card's fallback (remember nothing) is what the
+            // catch below does if it ever stops working.
+            @Suppress("DEPRECATION")
+            val history: FillEventHistory? = fillEventHistory
+            val lastKey = AutofillFlow.lastKey
+            if (history != null && lastKey != null) {
+                history.events?.forEach { event ->
+                    if (event.type == FillEventHistory.Event.TYPE_DATASET_SELECTED) {
+                        val id = event.datasetId
+                        if (id != null) AutofillFlow.memory.remember(lastKey, id)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // The history is best-effort by design; a failure changes nothing.
+        }
         scope.launch {
             val response = try {
                 withTimeout(fillTimeoutMs) {
@@ -105,23 +162,26 @@ class DigitalisAutofillService : AutofillService() {
         //    offer a dropdown of vault contents.
         if (screen.packageName == packageName) return null
 
-        // 3. No password field means nothing to offer (v1 fills nothing for pure
-        //    username screens).
+        // 3. Classify. Three cases now (Phase 6C): a password screen (6B behavior),
+        //    a username-only screen (a FOCUSED, signalled username field and no
+        //    password field anywhere — the email-first login page), or nothing.
         val fields = FieldClassifier.classify(screen.nodes) ?: return null
 
-        val usernameId = screen.idOf(fields.usernameKey)
-        val passwordId = screen.idOf(fields.passwordKey) ?: return null
+        val usernameId = screen.idOf(fields.usernameKey) ?: return null
+        val passwordId = screen.idOf(fields.passwordKey)
         val fillableIds = listOfNotNull(usernameId, passwordId).toTypedArray()
         if (fillableIds.isEmpty()) return null
 
         // The target's web origin is the origin of the nodes we would FILL, never "the first
         // domain anywhere on the page": a legitimate page can embed a hostile iframe, and
-        // the framework reports each node's own origin. If the username and password nodes
-        // do not share one origin, fill nothing.
-        val passwordKey = fields.passwordKey ?: return null
-        val webDomain = screen.domainOf(passwordKey)
-        val webScheme = screen.schemeOf(passwordKey)
-        if (fields.usernameKey != null &&
+        // the framework reports each node's own origin. The origin of the PASSWORD node is
+        // the reference when there is one (6B), of the USERNAME node when there is not
+        // (6C username-only). If the username and password nodes do not share one origin,
+        // fill nothing.
+        val originKey = fields.passwordKey ?: fields.usernameKey
+        val webDomain = screen.domainOf(originKey)
+        val webScheme = screen.schemeOf(originKey)
+        if (fields.passwordKey != null && fields.usernameKey != null &&
             (screen.domainOf(fields.usernameKey) != webDomain ||
                 screen.schemeOf(fields.usernameKey) != webScheme)
         ) {
@@ -132,9 +192,14 @@ class DigitalisAutofillService : AutofillService() {
             webDomain = webDomain,
             webScheme = webScheme,
         )
+        // The flow-memory key for THIS site, remembered before any dataset selection
+        // event can arrive (the events reference the previous response's site).
+        val flowKey = flowKey(target)
+        AutofillFlow.lastKey = flowKey
 
         // 4. Locked: ONE response-level authentication row. It leaks nothing about
         //    which entries exist; the auth activity re-runs the matching after unlock.
+        //    The row carries the username id, plus the password id when there is one.
         if (!container.engine.isOpen) {
             val intentSender = authIntentSender(target, usernameId, passwordId) ?: return null
             return FillResponse.Builder()
@@ -142,9 +207,13 @@ class DigitalisAutofillService : AutofillService() {
                 .build()
         }
 
-        // 5. Open: match, and only matching entries become datasets (max 20, D25).
+        // 5. Open: match, order with the previous page's choice first (Phase 6C), and
+        //    only matching entries become datasets (max 20, D25).
         val entries = autofillVault.urlEntries() ?: return null
-        val matches = EntryMatcher.pickMatches(target, entries)
+        val matches = EntryMatcher.orderWithPreferred(
+            EntryMatcher.pickMatches(target, entries),
+            AutofillFlow.memory.recall(flowKey),
+        )
         if (matches.isEmpty()) return null
 
         val builder = FillResponse.Builder()
@@ -248,6 +317,20 @@ class DigitalisAutofillService : AutofillService() {
 
     // --- framework plumbing ---
 
+    /**
+     * The flow-memory key for a target (Phase 6C): the web domain (lowercase, `www.`
+     * stripped, the card's rule) for a web target, the package name for an app
+     * target. Keys only — never a username, title or URL.
+     */
+    private fun flowKey(target: FillTarget): String =
+        if (!target.webDomain.isNullOrBlank()) {
+            var key = target.webDomain.trim().lowercase()
+            if (key.startsWith("www.")) key = key.drop(4)
+            key
+        } else {
+            target.packageName.orEmpty()
+        }
+
     /** The dropdown row for a dataset: title and username. NEVER the password. */
     private fun presentation(entry: UrlEntry): RemoteViews {
         val views = RemoteViews(packageName, R.layout.autofill_item)
@@ -279,7 +362,7 @@ class DigitalisAutofillService : AutofillService() {
     private suspend fun dataset(
         entry: UrlEntry,
         usernameId: AutofillId?,
-        passwordId: AutofillId,
+        passwordId: AutofillId?,
     ): Dataset? {
         val credentials = try {
             autofillVault.credentials(entry.id)
@@ -287,9 +370,15 @@ class DigitalisAutofillService : AutofillService() {
             null
         } ?: return null
         val builder = Dataset.Builder(presentation(entry))
+        // Phase 6C: the dataset id is what a DATASET_SELECTED event reports back, so
+        // the flow memory can promote this entry on the next page of the same site.
+        // (Verified: setId(String) is API 26, present at minSdk 28.)
+        builder.setId(entry.id)
         usernameId?.let {
             builder.setValue(it, AutofillValue.forText(credentials.username))
         }
+        // Username-only (Phase 6C): no password id, fill only the username.
+        if (passwordId == null) return builder.build()
         // The one unavoidable String: created here, used, and dropped immediately.
         val passwordText = String(credentials.password)
         credentials.password.fill('\u0000')
@@ -307,7 +396,7 @@ class DigitalisAutofillService : AutofillService() {
     private fun authIntentSender(
         target: FillTarget,
         usernameId: AutofillId?,
-        passwordId: AutofillId,
+        passwordId: AutofillId?,
     ): IntentSender? {
         val intent = Intent(this, AutofillAuthActivity::class.java).apply {
             putExtra(AutofillAuthActivity.EXTRA_PACKAGE, target.packageName)

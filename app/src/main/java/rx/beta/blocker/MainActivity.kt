@@ -66,6 +66,8 @@ import rx.beta.blocker.autofill.AutofillStatus
 import rx.beta.blocker.unlock.BiometricOffer
 import rx.beta.blocker.unlock.BiometricVault
 import rx.beta.blocker.unlock.ForegroundLock
+import rx.beta.blocker.unlock.LockDiagnosticFormat
+import rx.beta.blocker.unlock.LockDiagnostics
 import rx.beta.blocker.unlock.SettingsStore
 import vault.ui.AppEvent
 import vault.ui.AppGate
@@ -173,6 +175,34 @@ class MainActivity : FragmentActivity() {
     /** Phase 6B: the fixed sentence when the device cannot open autofill settings. */
     private val autofillNoteState = MutableStateFlow<String?>(null)
 
+    /** Phase 6C (D27): the lock diagnostic. One line, no secrets. */
+    private val lockDiagnostics: LockDiagnostics by lazy { LockDiagnostics(applicationContext) }
+
+    /** The Settings line built from [LockDiagnostics.summary]. */
+    private val lockDiagnosticState = MutableStateFlow("")
+
+    /**
+     * Phase 6C (D27): when a lock path last recorded its reason, so the lockEvents
+     * collector (which fires for EVERY lock, including the button's) does not
+     * overwrite it. A lock event with no recent record is the Lock button's: the
+     * button has no code path of its own here, its lock arrives only as this event.
+     */
+    @Volatile
+    private var lastRecordedAt: Long = Long.MIN_VALUE
+
+    /**
+     * Record a lock reason once, stamp the time, refresh the line. The stamp (not a
+     * flag) is what the collector checks: some recorded locks never emit a
+     * lockEvents event (a direct engine close) or emit before the collector exists
+     * (the AppStart close in onCreate), and a flag would then stay set and swallow
+     * the next real Lock-button record.
+     */
+    private fun recordLock(reason: LockDiagnosticFormat.Reason) {
+        lastRecordedAt = SystemClock.elapsedRealtime()
+        lockDiagnostics.record(reason)
+        lockDiagnosticState.value = lockDiagnostics.summary()
+    }
+
     /** The one-time-offer panel's visibility (D21). */
     private val showBiometricOffer = MutableStateFlow(false)
 
@@ -241,10 +271,29 @@ class MainActivity : FragmentActivity() {
             )
         }
 
+        // Phase 6C (D27): the process-start half of the diagnostic line. Recorded even
+        // when no lock ever happens, so a process kill shows up as a start time newer
+        // than the last unlock. First call in this process also clears any record
+        // left by a dead one.
+        lockDiagnostics.recordProcessStart()
+        lockDiagnosticState.value = lockDiagnostics.summary()
+        // Phase 6C (D27): AutoLocker records Timer/Immediate itself; the hook maps
+        // its reason word into the closed enum. Assigned once here; the autofill
+        // service's arms flow through the same AutoLocker instance.
+        container.autoLocker.onLockFired = { reasonWord ->
+            val reason = when (reasonWord) {
+                "Immediate" -> LockDiagnosticFormat.Reason.Immediate
+                else -> LockDiagnosticFormat.Reason.Timer
+            }
+            recordLock(reason)
+        }
         // Phase 6A (D23): an autofill unlock can leave the engine open with no activity. This
         // activity always starts Locked (as it did when it owned a fresh engine), so close it:
         // the owner unlocks here the normal way.
-        if (!USE_FAKE && engine.isOpen) repository.lock()
+        if (!USE_FAKE && engine.isOpen) {
+            recordLock(LockDiagnosticFormat.Reason.AppStart)
+            repository.lock()
+        }
 
         // Phase 5B: seed the Settings row from the vault (no prompt, just checks).
         biometricAvailableState.value = biometricVault.isAvailable()
@@ -286,6 +335,15 @@ class MainActivity : FragmentActivity() {
         // copy is held only while the offer panel is showing).
         lifecycleScope.launch {
             repository.lockEvents.collect {
+                // Phase 6C (D27): the Lock button's own lock has no other code path —
+                // it arrives only as this event — so when no reason was recorded just
+                // before (a timeout, the timer or a settings action recorded theirs
+                // ahead of their repository.lock() call), this lock is the button's.
+                val recent = SystemClock.elapsedRealtime() - lastRecordedAt < 2_000L
+                if (!recent) {
+                    lockDiagnostics.record(LockDiagnosticFormat.Reason.Button)
+                }
+                lockDiagnosticState.value = lockDiagnostics.summary()
                 clearPendingEnrollPassword()
                 dispatch(AppEvent.Lock)
             }
@@ -342,6 +400,7 @@ class MainActivity : FragmentActivity() {
                         biometricEnabled = biometricEnabledState.value,
                         autofillEnabled = autofillEnabledState.value,
                         autofillNote = autofillNoteState.value,
+                        lockDiagnostic = lockDiagnosticState.value,
                     ),
                 )
             }
@@ -430,6 +489,7 @@ class MainActivity : FragmentActivity() {
                         biometricNote = biometricNoteState.collectAsState().value,
                         autofillEnabled = autofillEnabledState.collectAsState().value,
                         autofillNote = autofillNoteState.collectAsState().value,
+                        lockDiagnostic = lockDiagnosticState.collectAsState().value,
                     ),
                     settingsCallbacks = settingsCallbacks,
                     onCopyText = { label, value -> vaultClipboard.copySensitive(label, value) },
@@ -669,6 +729,8 @@ class MainActivity : FragmentActivity() {
         if (ForegroundLock.shouldLock(timeout, left, SystemClock.elapsedRealtime(), skip)
             && gate.value == AppGate.Ready
         ) {
+            // Phase 6C (D27): the app was left and came back after the timeout.
+            recordLock(LockDiagnosticFormat.Reason.ReturnedAfterTimeout)
             repository.lock()
             dispatch(AppEvent.Lock)
         }
@@ -740,6 +802,8 @@ class MainActivity : FragmentActivity() {
      * after the new password is entered the login flow above re-plans from a cleared base.
      */
     private fun onKoofrResetPassword() {
+        // Phase 6C (D27): a settings action closed the vault.
+        recordLock(LockDiagnosticFormat.Reason.Button)
         repository.lock()
         credentialStore.clear()
         syncStateStore.clearBase()
@@ -800,7 +864,10 @@ class MainActivity : FragmentActivity() {
             }
             // app-gate.md obligation: the engine is open while the gate is not Ready (the user
             // hit Lock mid-unlock), so close it to keep engine and gate honest.
+            // Phase 6C (D27): a direct engine close with no path of its own — the
+            // reason is genuinely not known here, which is exactly what Unknown is for.
             if (gate.value != AppGate.Ready) {
+                recordLock(LockDiagnosticFormat.Reason.Unknown)
                 engine.lock()
             }
         }

@@ -4,25 +4,27 @@ import com.kunzisoft.keepass.model.DatabaseInfo
 import rx.beta.blocker.AppContainer
 import rx.beta.blocker.engine.EntryMapper
 import vault.ui.EntryDetail
+import java.lang.System.currentTimeMillis
 
 /**
- * Phase 6B: the autofill layer's read adapter over the SAME engine the activity uses
- * (the process-wide [AppContainer] engine, D23). A separate small class rather than a
- * method on `KdbxVaultRepository` (the card forbids editing it, and the UI's
+ * Phase 6B + 6C: the autofill layer's read adapter over the SAME engine the activity
+ * uses (the process-wide [AppContainer] engine, D23). A separate small class rather
+ * than a method on `KdbxVaultRepository` (the card forbids editing it, and the UI's
  * `VaultRepository` interface must not grow an autofill method): the engine's public
  * `read { }` hook is the same door the repository uses, so this adapter owns exactly
- * the two reads the fill path needs and nothing else.
+ * the reads the fill path needs and nothing else.
  *
  * Reads only: the fill path never writes, so it never touches save/merge and cannot
  * conflict with the sync rules. Every read queues behind unlock/lock on the engine's
  * single mutex (hard constraint 6) and sees either a fully open database or null.
  *
  * Secret handling: [urlEntries] returns only ids, titles, usernames and URLs — never a
- * password — so building the dropdown leaks nothing. [credentials] fetches ONE
- * entry's password only at the moment a dataset is actually applied, hands it back as
- * a CharArray the caller zeroes, and the one unavoidable String for
- * `AutofillValue.forText` is made as late as possible, in the service, and never
- * stored anywhere.
+ * password — so building the dropdown leaks nothing (6C: they come from the cached
+ * index or the cheap `urlRows` walk; a password is never materialized for matching).
+ * [credentials] fetches ONE entry's password only at the moment a dataset is actually
+ * applied, hands it back as a CharArray the caller zeroes, and the one unavoidable
+ * String for `AutofillValue.forText` is made as late as possible, in the service, and
+ * never stored anywhere.
  */
 class AutofillVault(private val container: AppContainer) {
 
@@ -30,16 +32,24 @@ class AutofillVault(private val container: AppContainer) {
     class Credentials(val username: String, val password: CharArray)
 
     /**
-     * Every visible entry as a [UrlEntry] (id, title, username, url — no password), or
-     * null when the vault is locked. One [VaultEngine.read] pass: summaries give the
-     * visible entries (Recycle Bin and Templates excluded by EntryMapper's own walk),
-     * and each entry's URL comes from `EntryMapper.detail`, a pure function on the
-     * same open database (calling it inside the read block re-uses the mutex the
-     * wrapper already holds; it touches no engine state).
+     * The URL index for matching, or null when the vault is locked. Phase 6C (D26):
+     * this now serves from [AutofillIndex] when a fresh one exists (one cheap walk per
+     * unlock, at most one rebuild per minute when no cheap save signal exists — see
+     * [AutofillIndex] for the choice and its reason), and builds through the CHEAP
+     * `EntryMapper.urlRows` walk (no [EntryDetail] is built, so no password and no
+     * OTP model is ever decoded just to read a URL; this was the 6B slowness: a full
+     * detail() per entry, for every entry, on every fill request).
      */
-    suspend fun urlEntries(): List<UrlEntry>? = container.engine.read { database ->
-        readEntries(database)
+    suspend fun urlEntries(): List<UrlEntry>? {
+        // One index per unlock, at most one rebuild per minute (AutofillIndex's rules).
+        AutofillIndex.entriesIfFresh(currentTimeMillis())?.let { return it }
+        val generation = AutofillIndex.currentGeneration()
+        val built = container.engine.read { database -> AutofillIndex.buildFrom(database) }
+            ?: return null
+        AutofillIndex.store(built, generation, currentTimeMillis())
+        return built
     }
+
 
     /**
      * The credentials of entry [id], or null when unknown or the vault is locked. The
@@ -52,15 +62,4 @@ class AutofillVault(private val container: AppContainer) {
         return Credentials(detail.username, detail.password.toCharArray())
     }
 
-    /** The single read behind [urlEntries]; inside the engine mutex. */
-    private fun readEntries(database: DatabaseInfo): List<UrlEntry> =
-        EntryMapper.summaries(database).map { summary ->
-            val detail = EntryMapper.detail(database, summary.id)
-            UrlEntry(
-                id = summary.id,
-                title = summary.title,
-                username = summary.username,
-                url = detail?.url.orEmpty(),
-            )
-        }
 }

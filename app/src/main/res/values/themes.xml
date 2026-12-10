@@ -3,4 +3,26 @@
     <style name="Theme.Digitalis" parent="android:Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">#0A0A0A</item>
     </style>
+
+    <!--
+      Phase 6C (D26): the autofill unlock screen. Fully translucent, no title, and
+      NO window animations (the page behind it must not visibly shift or flash when
+      the unlock appears or disappears; a transparent window that animates looks
+      like a blink over the login page). windowAnimationStyle must reference a style
+      whose parent is @android:style/Animation; setting each of the four window
+      animations to @null disables them (an empty style with no items would inherit
+      the parent's defaults, so the explicit @null items are required).
+    -->
+    <style name="Theme.Digitalis.Translucent" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/NoWindowAnimation</item>
+    </style>
+
+    <style name="NoWindowAnimation" parent="@android:style/Animation">
+        <item name="android:windowEnterAnimation">@null</item>
+        <item name="android:windowExitAnimation">@null</item>
+        <item name="android:windowShowAnimation">@null</item>
+        <item name="android:windowHideAnimation">@null</item>
+    </style>
 </resources>

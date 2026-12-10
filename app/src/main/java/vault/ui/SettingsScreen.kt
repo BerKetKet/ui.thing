@@ -542,6 +542,21 @@ fun SettingsScreen(
 
                 SettingsSectionHeader("Lock timeout")
                 Spacer(modifier = Modifier.height(10.dp))
+                // Phase 6C (D27): one read-only diagnostic line, fixed format, no
+                // secrets. Empty means nothing was recorded yet: hide it entirely.
+                if (state.lockDiagnostic.isNotEmpty()) {
+                    BasicText(
+                        text = state.lockDiagnostic,
+                        style = TextStyle(
+                            color = VaultColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Default,
+                        ),
+                        modifier = Modifier
+                            .padding(bottom = 10.dp)
+                            .testTag("settings_lock_diagnostic"),
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
