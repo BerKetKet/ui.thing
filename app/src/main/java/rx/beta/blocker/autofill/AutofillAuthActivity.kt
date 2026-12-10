@@ -85,9 +85,9 @@ class AutofillAuthActivity : FragmentActivity() {
             webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN),
             webScheme = intent.getStringExtra(EXTRA_WEB_SCHEME),
         )
-        if (usernameId == null || target == null) {
-            // A malformed launch (not from our IntentSender): nothing to fill. A NULL
-            // PASSWORD ID is legal now (Phase 6C username-only fills).
+        if ((usernameId == null && passwordId == null) || target == null) {
+            // A malformed launch (not from our IntentSender): nothing to fill. Either id
+            // may be null (password-only screens, 6C username-only fills), never both.
             finishCanceled()
             return
         }

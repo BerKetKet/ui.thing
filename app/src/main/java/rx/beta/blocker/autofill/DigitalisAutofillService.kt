@@ -167,7 +167,7 @@ class DigitalisAutofillService : AutofillService() {
         //    password field anywhere — the email-first login page), or nothing.
         val fields = FieldClassifier.classify(screen.nodes) ?: return null
 
-        val usernameId = screen.idOf(fields.usernameKey) ?: return null
+        val usernameId = screen.idOf(fields.usernameKey)
         val passwordId = screen.idOf(fields.passwordKey)
         val fillableIds = listOfNotNull(usernameId, passwordId).toTypedArray()
         if (fillableIds.isEmpty()) return null
