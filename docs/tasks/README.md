@@ -4,5 +4,4 @@ Each file here is a complete prompt: the owner pastes the whole file into a fres
 
 Open cards:
 
-- `phase-6c-autofill-ux.md`: username-only pages, flow memory, translucent unlock, speed, lock diagnostic.
 - `phase-6d-autofill-save.md`: save new and changed logins (start after 6C is merged).
