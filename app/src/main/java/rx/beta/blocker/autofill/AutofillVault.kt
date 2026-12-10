@@ -50,11 +50,6 @@ class AutofillVault(private val container: AppContainer) {
         return built
     }
 
-    /**
-     * Drop the URL index (the vault locked, or a save just changed the entries). The
-     * next fill rebuilds it.
-     */
-    fun invalidateIndex() = AutofillIndex.clear()
 
     /**
      * The credentials of entry [id], or null when unknown or the vault is locked. The

@@ -48,12 +48,19 @@ class LockDiagnostics(context: Context) {
      * visible line must not mix the two.
      */
     fun recordProcessStart(wallClockMillis: Long = System.currentTimeMillis()) {
-        if (prefs.getLong(KEY_PROCESS_START, Long.MIN_VALUE) != processStartElapsed) {
-            // First call in THIS process: any stored lock belongs to an older process.
+        val stored = prefs.getLong(KEY_PROCESS_START, Long.MIN_VALUE)
+        if (stored != processStartElapsed) {
+            // First call in THIS process: any stored lock or start belongs to an older
+            // (dead) process, so the whole record restarts with this process's own
+            // start time. Later calls in the SAME process are no-ops, so the start
+            // time never drifts to "now" however often a component re-records it
+            // (the app AND the autofill service both record it).
             prefs.edit().clear().apply()
+            prefs.edit()
+                .putLong(KEY_PROCESS_START, processStartElapsed)
+                .putLong(KEY_PROCESS_START_WALL, wallClockMillis)
+                .apply()
         }
-        prefs.edit().putLong(KEY_PROCESS_START, processStartElapsed).apply()
-        prefs.edit().putLong(KEY_PROCESS_START_WALL, wallClockMillis).apply()
     }
 
     /** The one fixed-format line for Settings (D27). */

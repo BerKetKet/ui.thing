@@ -18,7 +18,6 @@ import rx.beta.blocker.DigitalisApp
 import rx.beta.blocker.R
 import rx.beta.blocker.engine.VaultEngine
 import rx.beta.blocker.unlock.BiometricVault
-import vault.ui.VaultColors
 
 /**
  * Phase 6B (D25): the authentication screen behind the "Digitalis is locked. Tap to

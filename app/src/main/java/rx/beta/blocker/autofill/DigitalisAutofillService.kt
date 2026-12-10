@@ -60,8 +60,32 @@ class DigitalisAutofillService : AutofillService() {
      * service instances. AutofillIndex.observeLocks is idempotent, so calling it on
      * every connect only ever starts one collector per process.
      */
+    /**
+     * The card's requirement: the flow memory and the URL index live across service
+     * instances. AutofillIndex.observeLocks is idempotent (one collector per process).
+     *
+     * The process may also START here (the owner taps a login field without opening
+     * the app), so the D27 diagnostic's process-start half and the AutoLocker reason
+     * hook are seeded here too — guarded so MainActivity's identical wiring (the
+     * richer path) simply overwrites this fallback when the app runs.
+     */
     override fun onConnected() {
         AutofillIndex.observeLocks(container)
+        // D27: when the process starts HERE, this is the process-start record; when
+        // the app already ran, this is a no-op refresh of the same process's record.
+        rx.beta.blocker.unlock.LockDiagnostics(applicationContext).recordProcessStart()
+        if (container.autoLocker.onLockFired == null) {
+            val diagnostics = rx.beta.blocker.unlock.LockDiagnostics(applicationContext)
+            container.autoLocker.onLockFired = { reasonWord: String ->
+                diagnostics.record(
+                    if (reasonWord == "Immediate") {
+                        rx.beta.blocker.unlock.LockDiagnosticFormat.Reason.Immediate
+                    } else {
+                        rx.beta.blocker.unlock.LockDiagnosticFormat.Reason.Timer
+                    },
+                )
+            }
+        }
     }
 
     override fun onDisconnected() = Unit
