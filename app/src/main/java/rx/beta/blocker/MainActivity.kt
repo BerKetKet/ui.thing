@@ -61,6 +61,8 @@ import rx.beta.blocker.sync.FileLocalVaultStore
 import rx.beta.blocker.sync.PrefsSyncStateStore
 import rx.beta.blocker.sync.SyncController
 import rx.beta.blocker.sync.SystemSyncClock
+import android.content.ActivityNotFoundException
+import rx.beta.blocker.autofill.AutofillStatus
 import rx.beta.blocker.unlock.BiometricOffer
 import rx.beta.blocker.unlock.BiometricVault
 import rx.beta.blocker.unlock.ForegroundLock
@@ -165,6 +167,12 @@ class MainActivity : FragmentActivity() {
     /** The turn-on confirmation line under the Settings row (a fixed sentence). */
     private val biometricNoteState = MutableStateFlow<String?>(null)
 
+    /** Phase 6B: whether Digitalis is the system's autofill service (Settings row). */
+    private val autofillEnabledState = MutableStateFlow(false)
+
+    /** Phase 6B: the fixed sentence when the device cannot open autofill settings. */
+    private val autofillNoteState = MutableStateFlow<String?>(null)
+
     /** The one-time-offer panel's visibility (D21). */
     private val showBiometricOffer = MutableStateFlow(false)
 
@@ -241,6 +249,8 @@ class MainActivity : FragmentActivity() {
         // Phase 5B: seed the Settings row from the vault (no prompt, just checks).
         biometricAvailableState.value = biometricVault.isAvailable()
         biometricEnabledState.value = biometricVault.isEnabled()
+        // Phase 6B: seed the autofill row the same way.
+        autofillEnabledState.value = AutofillStatus.isEnabled(this)
 
         // Sync status follows the coordinator while credentials exist (card 2C item 2).
         lifecycleScope.launch {
@@ -321,7 +331,8 @@ class MainActivity : FragmentActivity() {
                         ),
                         gmailImapPassword = "",
                         permissions = listOf(
-                            PermissionStatusRow("autofill", "Autofill service", "Not enabled"),
+                            // Phase 6B: the "autofill" placeholder row is gone; the
+                            // real "Autofill service" row above reports live status.
                             PermissionStatusRow("sms", "SMS verification codes", "Not granted"),
                             PermissionStatusRow("notifications", "Notifications", "Not granted"),
                         ),
@@ -329,6 +340,8 @@ class MainActivity : FragmentActivity() {
                         lockTimeoutOptions = ForegroundLock.optionLabels(),
                         biometricAvailable = biometricAvailableState.value,
                         biometricEnabled = biometricEnabledState.value,
+                        autofillEnabled = autofillEnabledState.value,
+                        autofillNote = autofillNoteState.value,
                     ),
                 )
             }
@@ -378,6 +391,16 @@ class MainActivity : FragmentActivity() {
                         // The subtitle depends on the vault, not the local state, so it
                         // follows the flows after every change.
                     },
+                    onOpenAutofillSettings = {
+                        // Phase 6B: the system's choose-provider screen. Some devices
+                        // (and some work profiles) have none: a fixed sentence, never a
+                        // crash, never the exception text.
+                        try {
+                            startActivity(AutofillStatus.requestIntent(this@MainActivity))
+                        } catch (e: ActivityNotFoundException) {
+                            autofillNoteState.value = getString(R.string.autofill_cannot_open_settings)
+                        }
+                    },
                 )
             }
 
@@ -405,6 +428,8 @@ class MainActivity : FragmentActivity() {
                         biometricAvailable = biometricAvailableState.collectAsState().value,
                         biometricEnabled = biometricEnabledState.collectAsState().value,
                         biometricNote = biometricNoteState.collectAsState().value,
+                        autofillEnabled = autofillEnabledState.collectAsState().value,
+                        autofillNote = autofillNoteState.collectAsState().value,
                     ),
                     settingsCallbacks = settingsCallbacks,
                     onCopyText = { label, value -> vaultClipboard.copySensitive(label, value) },
@@ -475,6 +500,9 @@ class MainActivity : FragmentActivity() {
         container.autoLocker.disarm()
         syncController.onForeground()
         checkLockTimeout()
+        // Phase 6B: the owner may just have come back from the system's
+        // choose-autofill-service screen, so re-read the answer.
+        autofillEnabledState.value = AutofillStatus.isEnabled(this)
         // Phase 5B: the auto fingerprint prompt. The gate collector may have seen
         // AppGate.Locked while the activity was still stopped (cold start: the
         // collector replays the current gate during onCreate) and correctly skipped;
