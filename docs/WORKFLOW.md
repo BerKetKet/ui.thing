@@ -17,7 +17,7 @@ Agent sessions usually cannot push to GitHub, and several sessions pushing at on
 
 Named `<slug>.zip`. Inside, at repo-relative paths, so expanding it at the repo root puts everything in place:
 
-- only the files the task added or changed (never `.git/`, build output, caches, `local.properties`, keystores, tokens or any secret);
+- only the files the task added or changed (never `.git/`, build output, caches, `local.properties`);
 - `docs/reports/<slug>.md`: the report (template below). If you re-deliver, the same file is overwritten, not duplicated;
 - `DELIVERY.txt` at the zip root (never committed): one line per file marked `new` or `changed`, then a suggested commit message. The message starts with `[<slug>]` and ends with a line `Task: <slug>`.
 

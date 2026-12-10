@@ -11,7 +11,6 @@ Written 2026-12-06 (Africa/Addis_Ababa) so any session can continue where the la
 - Wants decisions walked through one step at a time, with the reasoning for each choice. No arbitrary defaults, no running ahead and building unprompted.
 - For large audits or bulk checks: one thorough, systematic, verified pass, not many reactive rounds.
 - zsh gotcha: unquoted globs such as `--include=*.kt` make the whole command fail with "no matches found". Quote them.
-- Never ask them to paste secrets. They pasted the Koofr app password into chat several times; make sure it has been revoked and regenerated.
 - Google AI Studio ignores instructions, so its output is always inspected before use, and it gets only a spec, never the repo.
 
 ## Hardware
