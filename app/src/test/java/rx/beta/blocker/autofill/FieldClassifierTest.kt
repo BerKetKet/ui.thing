@@ -229,6 +229,102 @@ class FieldClassifierTest {
         assertNull(FieldClassifier.classify(listOf(node(0), node(1, inputType = textPassword, visible = false))))
     }
 
+    // --- Phase 6C: the username-only rule ---
+
+    @Test fun usernameOnlyEachSignalOnItsOwn() {
+        // hint username / emailAddress / newUsername
+        for (hint in listOf("username", "emailAddress", "newUsername")) {
+            assertEquals(
+                hint,
+                Fields(usernameKey = 0, passwordKey = null),
+                FieldClassifier.classify(listOf(node(0, focused = true, hints = listOf(hint)))),
+            )
+        }
+        // htmlAutocomplete username / email
+        for (ac in listOf("username", "email", "section-login email")) {
+            assertEquals(
+                ac,
+                Fields(usernameKey = 0, passwordKey = null),
+                FieldClassifier.classify(listOf(node(0, focused = true, htmlAutocomplete = ac))),
+            )
+        }
+        // htmlType email
+        assertEquals(
+            Fields(usernameKey = 0, passwordKey = null),
+            FieldClassifier.classify(listOf(node(0, focused = true, htmlType = "email"))),
+        )
+        // inputType email variation
+        assertEquals(
+            Fields(usernameKey = 0, passwordKey = null),
+            FieldClassifier.classify(listOf(node(0, inputType = email, focused = true))),
+        )
+        // idEntry / hint token
+        for (id in listOf("user", "email", "login", "account")) {
+            assertEquals(
+                id,
+                Fields(usernameKey = 0, passwordKey = null),
+                FieldClassifier.classify(listOf(node(0, idEntry = "${id}_field", focused = true))),
+            )
+            assertEquals(
+                "$id hint",
+                Fields(usernameKey = 0, passwordKey = null),
+                FieldClassifier.classify(listOf(node(0, hint = "Your $id", focused = true))),
+            )
+        }
+    }
+
+    @Test fun focusedSearchBoxGivesNothing() {
+        // A focused plain text field with no signal: the search box rule.
+        assertNull(FieldClassifier.classify(listOf(node(0, focused = true))))
+        assertNull(FieldClassifier.classify(listOf(node(0, idEntry = "search", focused = true))))
+        assertNull(FieldClassifier.classify(listOf(node(0, focused = true, htmlType = "text"))))
+    }
+
+    @Test fun unfocusedUsernameFieldGivesNothing() {
+        // Same signals as the happy path, but not focused: no offer (the owner did not
+        // tap the field, and a page is not "asking" until it is).
+        assertNull(FieldClassifier.classify(listOf(node(0, hints = listOf("username")))))
+        assertNull(FieldClassifier.classify(listOf(node(0, inputType = email))))
+        assertNull(FieldClassifier.classify(listOf(node(0, htmlAutocomplete = "email"))))
+    }
+
+    @Test fun invisibleOrUnfocusedNeverQualifies() {
+        assertNull(
+            FieldClassifier.classify(listOf(node(0, hints = listOf("username"), visible = false, focused = true))),
+        )
+        assertNull(
+            FieldClassifier.classify(listOf(node(0, hints = listOf("username"), visible = true, focused = false))),
+        )
+    }
+
+    @Test fun twoUsernameFieldsOnlyTheFocusedOne() {
+        val fields = FieldClassifier.classify(
+            listOf(
+                node(0, hints = listOf("username")), // signalled but NOT focused
+                node(1, hints = listOf("username"), focused = true),
+            ),
+        )
+        assertEquals(Fields(usernameKey = 1, passwordKey = null), fields)
+    }
+
+    @Test fun passwordScreenStillBehavesAsBefore() {
+        // The full 6B path is untouched: a password field still yields the 6B Fields.
+        assertEquals(
+            Fields(usernameKey = 0, passwordKey = 1),
+            FieldClassifier.classify(listOf(node(0), node(1, inputType = textPassword))),
+        )
+        // A focused username field AND a password field: password wins, 6B rules.
+        assertEquals(
+            Fields(usernameKey = 0, passwordKey = 2),
+            FieldClassifier.classify(
+                listOf(node(0, focused = true, hints = listOf("username")), node(1), node(2, inputType = textPassword)),
+            ),
+        )
+        // And the old no-password no-result case still returns null for a plain form
+        // with no signals at all (no focused signalled node).
+        assertNull(FieldClassifier.classify(listOf(node(0), node(1))))
+    }
+
     @Test fun emailInputTypeIsNotAPasswordField() {
         // An email field alone must not be mistaken for anything fillable in v1.
         assertNull(FieldClassifier.classify(listOf(node(0, inputType = email))))
