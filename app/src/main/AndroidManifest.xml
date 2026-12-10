@@ -44,6 +44,16 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Theme.Digitalis.Translucent" />
+        <!-- Phase 6D (D28): the save activity, launched by the framework's save
+             IntentSender when the vault was locked at save time. Same rules as the
+             auth activity: not exported, out of Recents, out of the main task,
+             translucent (nothing is drawn while the fingerprint prompt is up). -->
+        <activity
+            android:name=".autofill.AutofillSaveActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Digitalis.Translucent" />
         <service
             android:name=".autofill.DigitalisAutofillService"
             android:exported="true"
