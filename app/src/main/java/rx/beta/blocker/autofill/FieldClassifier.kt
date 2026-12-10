@@ -208,9 +208,21 @@ object FieldClassifier {
         }
     }
 
-    /** A text-class field that is not itself a password field (a username is typed text). */
-    private fun isTextField(node: FieldNode): Boolean =
-        (node.inputType and 0x0F) == INPUT_CLASS_TEXT && !isPasswordField(node)
+    /**
+     * A field a username can be typed into, and that is not itself a password field.
+     * Android views report a text input type. A web page's input in Chrome or Brave
+     * often reports NO input type (class 0) and describes itself only through its HTML
+     * attributes, which is why an email box next to a password box used to be skipped:
+     * so a node also counts when its HTML type is text, email or tel, or when it
+     * reports no input type at all but carries a username signal.
+     */
+    private fun isTextField(node: FieldNode): Boolean {
+        if (isPasswordField(node)) return false
+        if ((node.inputType and 0x0F) == INPUT_CLASS_TEXT) return true
+        val html = node.htmlType?.trim()?.lowercase()
+        if (html == "text" || html == "email" || html == "tel") return true
+        return (node.inputType and 0x0F) == 0 && hasUsernameSignal(node)
+    }
 
     /** The username signals, in the card's order: hints, autocomplete, idEntry or hint text. */
     private fun hasUsernameSignal(node: FieldNode): Boolean {
@@ -227,6 +239,7 @@ object FieldClassifier {
         ) {
             return true
         }
+        if (node.htmlType.equals("email", ignoreCase = true)) return true
         val idText = ((node.idEntry ?: "") + " " + (node.hint ?: "")).lowercase()
         return USERNAME_ID_HINT_TOKENS.any { idText.contains(it) }
     }

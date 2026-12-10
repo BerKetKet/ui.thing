@@ -334,4 +334,46 @@ class FieldClassifierTest {
             FieldClassifier.classify(listOf(node(0, inputType = email), node(1, inputType = textPassword)))?.usernameKey,
         )
     }
+
+    // --- Chrome/Brave web forms: the input type is often 0, only HTML attributes exist ---
+
+    @Test fun webEmailBoxWithNoInputTypeIsTheUsernameBesideAPassword() {
+        val fields = FieldClassifier.classify(
+            listOf(
+                node(0, inputType = 0, htmlType = "email"),
+                node(1, inputType = 0, htmlType = "password"),
+            ),
+        )
+        assertEquals(0, fields?.usernameKey)
+        assertEquals(1, fields?.passwordKey)
+    }
+
+    @Test fun webTextBoxWithNoInputTypeIsAUsernameCandidate() {
+        val fields = FieldClassifier.classify(
+            listOf(
+                node(0, inputType = 0, htmlType = "text"),
+                node(1, inputType = 0, htmlType = "password"),
+            ),
+        )
+        assertEquals(0, fields?.usernameKey)
+    }
+
+    @Test fun webCheckboxAndHiddenBoxesAreNeverTheUsername() {
+        val fields = FieldClassifier.classify(
+            listOf(
+                node(0, inputType = 0, htmlType = "checkbox"),
+                node(1, inputType = 0, htmlType = "hidden"),
+                node(2, inputType = 0, htmlType = "password"),
+            ),
+        )
+        assertNull(fields?.usernameKey)
+        assertEquals(2, fields?.passwordKey)
+    }
+
+    @Test fun noInputTypeAndNoSignalIsNotAUsername() {
+        val fields = FieldClassifier.classify(
+            listOf(node(0, inputType = 0), node(1, inputType = 0, htmlType = "password")),
+        )
+        assertNull(fields?.usernameKey)
+    }
 }
