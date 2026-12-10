@@ -8,17 +8,8 @@ import android.service.autofill.FillResponse
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,8 +18,6 @@ import rx.beta.blocker.DigitalisApp
 import rx.beta.blocker.R
 import rx.beta.blocker.engine.VaultEngine
 import rx.beta.blocker.unlock.BiometricVault
-import vault.ui.AppGate
-import vault.ui.UnlockScreen
 import vault.ui.VaultColors
 
 /**
@@ -36,14 +25,13 @@ import vault.ui.VaultColors
  * unlock" row. Launched by the framework's authentication IntentSender with the fill
  * target and the two field ids in its intent extras.
  *
- * Not a copy of MainActivity's whole gate: a tiny local [gate] StateFlow that holds
- * exactly what UnlockScreen needs (Locked(error) / Unlocking), driven by the same
- * outcome mapping as MainActivity.onUnlock (Ok -> fill; WrongPassword -> "Wrong
- * password" and stay; a stale biometric blob on WrongPassword is wiped with the same
- * fixed text; Failed -> its fixed message). On unlock the activity re-runs the
- * matching for the CARRIED target (never a re-walk of some other screen), builds the
- * datasets, and hands the FillResponse back through
- * AutofillManager.EXTRA_AUTHENTICATION_RESULT.
+ * Not a copy of MainActivity's whole gate: three tiny local StateFlows (busy, panel
+ * visible, error line), driven by the same outcome mapping as MainActivity.onUnlock
+ * (Ok -> fill; WrongPassword -> "Wrong password" and stay on the panel; a stale
+ * biometric blob on WrongPassword is wiped with the same fixed text; Failed -> its
+ * fixed message). On unlock the activity re-runs the matching for the CARRIED target
+ * (never a re-walk of some other screen), builds the datasets, and hands the
+ * FillResponse back through AutofillManager.EXTRA_AUTHENTICATION_RESULT.
  *
  * Manifest: taskAffinity="" (launching this must never pull the vault task to the
  * front), excludeFromRecents, not exported. The activity never sets
@@ -59,8 +47,14 @@ class AutofillAuthActivity : FragmentActivity() {
     private var usernameId: android.view.autofill.AutofillId? = null
     private var passwordId: android.view.autofill.AutofillId? = null
 
-    /** The screen state for UnlockScreen: Locked(error) or Unlocking. Never Ready. */
-    private val gate = MutableStateFlow<AppGate>(AppGate.Locked())
+    /**
+     * D26: the tiny local state. `null` error + not busy + panel hidden = the
+     * fully-transparent state (the fingerprint prompt is up, or an unlock is
+     * running); a non-null error or a cancelled prompt shows the small panel.
+     */
+    private val unlocking = MutableStateFlow(false)
+    private val panelVisible = MutableStateFlow(false)
+    private val lockError = MutableStateFlow<String?>(null)
 
     /** True while the fingerprint prompt is up, so two triggers never stack. */
     private var biometricPromptShowing = false
@@ -92,8 +86,9 @@ class AutofillAuthActivity : FragmentActivity() {
             webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN),
             webScheme = intent.getStringExtra(EXTRA_WEB_SCHEME),
         )
-        if (passwordId == null || target == null) {
-            // A malformed launch (not from our IntentSender): nothing to fill.
+        if (usernameId == null || target == null) {
+            // A malformed launch (not from our IntentSender): nothing to fill. A NULL
+            // PASSWORD ID is legal now (Phase 6C username-only fills).
             finishCanceled()
             return
         }
@@ -108,14 +103,22 @@ class AutofillAuthActivity : FragmentActivity() {
         })
 
         setContent {
-            val g by gate.collectAsState()
-            Box(modifier = Modifier.fillMaxSize().background(VaultColors.Background)) {
-                UnlockScreen(
-                    gate = g,
-                    onUnlock = { password -> onUnlock(password) },
+            val busy by unlocking.collectAsState()
+            val panel by panelVisible.collectAsState()
+            val error by lockError.collectAsState()
+            // D26: while no panel is showing, the activity draws NOTHING — fully
+            // transparent, the page being logged into stays visible and the only
+            // thing over it is the system fingerprint dialog. The small bottom panel
+            // appears only on cancel, failure, or no biometrics.
+            if (panel) {
+                AutofillUnlockPanel(
+                    busy = busy,
                     biometricAvailable = container.biometricVault.isAvailable() &&
                         container.biometricVault.isEnabled(),
+                    lockError = error,
+                    onUnlock = { password -> onUnlock(password) },
                     onUseBiometrics = { maybePromptBiometrics(force = true) },
+                    onCancel = { finishCanceled() },
                 )
             }
         }
@@ -124,63 +127,74 @@ class AutofillAuthActivity : FragmentActivity() {
             // Already open (an autofill unlock raced a manual one): fill at once.
             fillAndFinish()
         } else if (container.biometricVault.isEnabled()) {
-            // The fingerprint prompt once, automatically; the field stays as fallback.
+            // D26: the fingerprint prompt once, automatically, with NOTHING drawn
+            // behind it but the page. Cancel or failure swaps in the small panel.
             maybePromptBiometrics(force = false)
+        } else {
+            // No biometrics: straight to the small panel.
+            panelVisible.value = true
         }
     }
 
 
 
-    /** Unlock from the password field or the fingerprint, with MainActivity's mapping. */
+    /**
+     * Unlock from the panel's password field or the fingerprint, with MainActivity's
+     * mapping. Phase 6C (D26): NO `syncController.onUnlocked()` any more — the fill
+     * must never wait on, or start, a sync; a running merge holds the engine lock and
+     * would block this very read. Sync still happens when the app opens and after
+     * saves, as before.
+     */
     private fun onUnlock(password: CharArray, fromBiometric: Boolean = false) {
-        gate.value = AppGate.Unlocking
+        unlocking.value = true
         lifecycleScope.launch {
             try {
                 when (val result = container.repository.unlock(password)) {
-                    VaultEngine.UnlockResult.Ok -> {
-                        // Fire-and-forget: the owner wants the field filled NOW; the
-                        // merge/upload continues in the background (D23 keeps the
-                        // engine in a process-wide container, so it survives).
-                        container.syncController.onUnlocked()
-                        fillAndFinish()
-                    }
+                    VaultEngine.UnlockResult.Ok -> fillAndFinish()
                     VaultEngine.UnlockResult.WrongPassword -> {
                         if (fromBiometric) {
                             // The stored ciphertext is stale: same fixed text as
                             // MainActivity, and the blob is wiped for the same reason.
                             container.biometricVault.wipe()
-                            gate.value = AppGate.Locked(
-                                "Fingerprint unlock was reset. Use your password.",
-                            )
+                            lockError.value = "Fingerprint unlock was reset. Use your password."
                         } else {
-                            gate.value = AppGate.Locked("Wrong password")
+                            lockError.value = "Wrong password"
                         }
                     }
                     is VaultEngine.UnlockResult.Failed ->
-                        gate.value = AppGate.Locked(result.message)
+                        lockError.value = result.message
                 }
             } finally {
                 password.fill('\u0000')
+                unlocking.value = false
             }
         }
     }
 
-    /** The automatic fingerprint prompt (once) or the glyph button (forced). */
+    /**
+     * The automatic fingerprint prompt (once) or the glyph button (forced). D26: a
+     * cancel or failure no longer leaves a full Digitalis screen — it swaps in the
+     * small bottom panel over the still-visible page.
+     */
     private fun maybePromptBiometrics(force: Boolean) {
         if (biometricPromptShowing) return
-        if (!force && biometricPromptShowing) return
         biometricPromptShowing = true
         container.biometricVault.unlock(this) { outcome ->
             biometricPromptShowing = false
             when (outcome) {
-                is BiometricVault.UnlockOutcome.Password -> {
+                is BiometricVault.UnlockOutcome.Password ->
                     onUnlock(outcome.chars, fromBiometric = true)
+                // Cancel: the owner stays on the page, with the small panel to type
+                // into if that was a tap-miss rather than a choice.
+                BiometricVault.UnlockOutcome.Cancelled -> panelVisible.value = true
+                BiometricVault.UnlockOutcome.Invalidated -> {
+                    lockError.value = "Fingerprint changed. Use your password."
+                    panelVisible.value = true
                 }
-                BiometricVault.UnlockOutcome.Cancelled -> Unit // the field is right there
-                BiometricVault.UnlockOutcome.Invalidated ->
-                    gate.value = AppGate.Locked("Fingerprint changed. Use your password.")
-                BiometricVault.UnlockOutcome.Failed ->
-                    gate.value = AppGate.Locked("Fingerprint unlock is locked. Use your password.")
+                BiometricVault.UnlockOutcome.Failed -> {
+                    lockError.value = "Fingerprint unlock is locked. Use your password."
+                    panelVisible.value = true
+                }
             }
         }
     }
@@ -199,18 +213,23 @@ class AutofillAuthActivity : FragmentActivity() {
         if (answered) return
         answered = true
         val target = this.target
-        val passwordId = this.passwordId
-        if (target == null || passwordId == null) {
+        if (target == null) {
             finishCanceled()
             return
         }
+        val flowKey = flowKey(target)
         lifecycleScope.launch {
             val entries = try {
                 autofillVault.urlEntries()
             } catch (e: Exception) {
                 null
             }
-            val matches = entries?.let { EntryMatcher.pickMatches(target, it) }.orEmpty()
+            // Phase 6C: the same preferred-first ordering as the service, so the
+            // second page of a login flow offers the chosen entry first here too.
+            val matches = entries
+                ?.let { EntryMatcher.pickMatches(target, it) }
+                ?.let { EntryMatcher.orderWithPreferred(it, AutofillFlow.memory.recall(flowKey)) }
+                .orEmpty()
             if (matches.isEmpty()) {
                 Toast.makeText(
                     applicationContext,
@@ -232,12 +251,19 @@ class AutofillAuthActivity : FragmentActivity() {
                 presentation.setTextViewText(R.id.autofill_item_title, entry.title)
                 presentation.setTextViewText(R.id.autofill_item_username, entry.username)
                 val dataset = Dataset.Builder(presentation)
+                // Phase 6C: the dataset id lets a later DATASET_SELECTED event promote
+                // this entry on the next page of the same site.
+                dataset.setId(entry.id)
                 usernameId?.let {
                     dataset.setValue(it, android.view.autofill.AutofillValue.forText(credentials.username))
                 }
-                val passwordText = String(credentials.password)
-                credentials.password.fill('\u0000')
-                dataset.setValue(passwordId, android.view.autofill.AutofillValue.forText(passwordText))
+                // Username-only (Phase 6C): a null password id fills only the username.
+                val passwordId = this@AutofillAuthActivity.passwordId
+                if (passwordId != null) {
+                    val passwordText = String(credentials.password)
+                    credentials.password.fill('\u0000')
+                    dataset.setValue(passwordId, android.view.autofill.AutofillValue.forText(passwordText))
+                }
                 builder.addDataset(dataset.build())
             }
             // D23: a fill counts as a use. The activity is finishing and never set
@@ -251,6 +277,19 @@ class AutofillAuthActivity : FragmentActivity() {
             finish()
         }
     }
+
+    /**
+     * The flow-memory key for a target (Phase 6C), the same rule as the service's:
+     * the web domain (lowercase, `www.` stripped) or the package name. Keys only.
+     */
+    private fun flowKey(target: FillTarget): String =
+        if (!target.webDomain.isNullOrBlank()) {
+            var key = target.webDomain.trim().lowercase()
+            if (key.startsWith("www.")) key = key.drop(4)
+            key
+        } else {
+            target.packageName.orEmpty()
+        }
 
     /** The safe non-answer: canceled, so the framework fills nothing. */
     private fun finishCanceled() {

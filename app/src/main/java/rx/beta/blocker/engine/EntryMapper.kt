@@ -72,7 +72,34 @@ object EntryMapper {
         )
     }
 
-    // --- internals: the group tree walk ---
+    /**
+     * Phase 6C (the one helper this card allows in this file): the autofill URL index
+     * row. The same visible walk as [summaries] (Recycle Bin and Templates skipped by
+     * [walkVisible]), but the URL comes straight from the entry node — `entry.url` —
+     * instead of through [detail], because `detail` decodes the FULL entry info for
+     * every entry: the password, the notes, the OTP model. The autofill index needs
+     * none of that, and skipping it is both faster (no per-entry decode on the fill
+     * path) and safer (no password is ever materialized for matching).
+     */
+    internal fun urlRows(database: DatabaseInfo): List<UrlRow> {
+        val root = database.rootGroup ?: return emptyList()
+        val rows = mutableListOf<UrlRow>()
+        walkVisible(root, emptyList(), database) { entry, _ ->
+            rows.add(
+                UrlRow(
+                    id = entry.nodeId.id.toString(),
+                    title = entry.title,
+                    username = entry.username,
+                    url = entry.url,
+                ),
+            )
+        }
+        return rows
+    }
+
+    /** The autofill index row: exactly the fields the fill path reads, no password. */
+    data class UrlRow(val id: String, val title: String, val username: String, val url: String)
+
 
     /**
      * Depth-first walk of [group]'s child entries, then child groups, skipping any group in

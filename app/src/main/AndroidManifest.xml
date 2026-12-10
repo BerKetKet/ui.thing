@@ -43,7 +43,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.Digitalis" />
+            android:theme="@style/Theme.Digitalis.Translucent" />
         <service
             android:name=".autofill.DigitalisAutofillService"
             android:exported="true"
