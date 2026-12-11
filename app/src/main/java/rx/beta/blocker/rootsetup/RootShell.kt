@@ -22,8 +22,12 @@ import java.util.concurrent.TimeUnit
  */
 object RootShell {
 
-    /** Default budget for one fix: generous for a Magisk prompt round trip. */
-    const val DEFAULT_TIMEOUT_MILLIS: Long = 10_000
+    /**
+     * Default budget for one fix. 30 seconds, because the FIRST `su` call waits on
+     * the owner answering Magisk's prompt, and a 10 second budget would kill the
+     * process before a slow tap and make the first fix look like a failure.
+     */
+    const val DEFAULT_TIMEOUT_MILLIS: Long = 30_000
 
     /**
      * Run [commands] (the output of [RootActions.commandFor] — no other caller
