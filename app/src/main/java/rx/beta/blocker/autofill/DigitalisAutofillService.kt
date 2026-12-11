@@ -52,6 +52,9 @@ class DigitalisAutofillService : AutofillService() {
     /** Phase 6D: the save budget (the card's 5 seconds). */
     private val saveTimeoutMs = 5_000L
 
+    /** Request code of the save activity's PendingIntent (the auth one uses 0). */
+    private val saveRequestCode = 1
+
     /** The save intent's request code (distinct from the fill intent's). */
     private val saveRequestCode = 1
 
@@ -391,7 +394,7 @@ class DigitalisAutofillService : AutofillService() {
         val intent = Intent(this, AutofillSaveActivity::class.java)
         val pending = PendingIntent.getActivity(
             this,
-            SAVE_REQUEST_CODE,
+            saveRequestCode,
             intent,
             PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE,
         )

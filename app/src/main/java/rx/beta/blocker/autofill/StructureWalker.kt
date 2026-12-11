@@ -110,7 +110,7 @@ class StructureWalker(private val maxNodes: Int = 5_000) {
      * the owner typed, or what a dataset filled). A non-text or null value is null.
      */
     fun textValueOf(node: AssistStructure.ViewNode): String? {
-        val value: AutofillValue? = node.autofillValue ?: return null
+        val value: AutofillValue = node.autofillValue ?: return null
         if (!value.isText) return null
         return value.textValue?.toString()
     }
