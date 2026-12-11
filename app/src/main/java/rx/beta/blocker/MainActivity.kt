@@ -290,9 +290,15 @@ class MainActivity : FragmentActivity() {
         // Phase 6A (D23): an autofill unlock can leave the engine open with no activity. This
         // activity always starts Locked (as it did when it owned a fresh engine), so close it:
         // the owner unlocks here the normal way.
-        if (!USE_FAKE && engine.isOpen) {
-            recordLock(LockDiagnosticFormat.Reason.AppStart)
-            repository.lock()
+        // Owner decision (after 6D): an open vault stays open until its own lock timeout, so
+        // opening the app right after an autofill unlock ADOPTS the open engine instead of
+        // closing it: no second fingerprint prompt while the idle timer has not fired. The
+        // gate walks Locked -> Unlocking -> Ready (the only legal route), and the entry list
+        // is rebuilt from the open database.
+        if (!USE_FAKE && engine.isOpen && gate.value is AppGate.Locked) {
+            dispatch(AppEvent.UnlockStarted)
+            dispatch(AppEvent.UnlockSucceeded)
+            lifecycleScope.launch { repository.refreshAfterSync() }
         }
 
         // Phase 5B: seed the Settings row from the vault (no prompt, just checks).
