@@ -3,6 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Phase 6F: Settings.canDrawOverlays returns false for an app that does not
+         declare the overlay permission, even when the SAW appop is later allowed
+         with `appops set ... allow` — the docs say an app cannot draw on top of
+         other apps unless it declares this permission. Declaring it is required
+         for the root-setup overlay fix to take effect; the app still never
+         requests it through the runtime prompt path. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:name=".DigitalisApp"

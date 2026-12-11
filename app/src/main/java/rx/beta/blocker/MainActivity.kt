@@ -63,6 +63,11 @@ import rx.beta.blocker.sync.SyncController
 import rx.beta.blocker.sync.SystemSyncClock
 import android.content.ActivityNotFoundException
 import rx.beta.blocker.autofill.AutofillStatus
+import rx.beta.blocker.rootsetup.RootAction
+import rx.beta.blocker.rootsetup.RootActions
+import rx.beta.blocker.rootsetup.RootResult
+import rx.beta.blocker.rootsetup.RootShell
+import rx.beta.blocker.rootsetup.RootStatus
 import rx.beta.blocker.unlock.BiometricOffer
 import rx.beta.blocker.unlock.BiometricVault
 import rx.beta.blocker.unlock.ForegroundLock
@@ -78,6 +83,7 @@ import vault.ui.FakeVaultRepository
 import vault.ui.KoofrLoginPanel
 import vault.ui.LockTimeout
 import vault.ui.PermissionStatusRow
+import vault.ui.RootRowState
 import vault.ui.SettingsCallbacks
 import vault.ui.SettingsUiState
 import vault.ui.SyncState
@@ -174,6 +180,28 @@ class MainActivity : FragmentActivity() {
 
     /** Phase 6B: the fixed sentence when the device cannot open autofill settings. */
     private val autofillNoteState = MutableStateFlow<String?>(null)
+
+    /**
+     * Phase 6F: the "Root setup" rows. Empty means the section is hidden; the
+     * host seeds it from RootStatus when Settings opens and refreshes it after
+     * every check or fix (the grant re-reads need no root).
+     */
+    private val rootRowsState = MutableStateFlow<List<RootRowState>>(emptyList())
+
+    /** Phase 6F: null before the first "Check root" tap; the answer afterwards. */
+    private val rootKnownState = MutableStateFlow<Boolean?>(null)
+
+    /**
+     * Phase 6F: the fixed sentence next to the "Check root" row
+     * (working/root present/root missing). Null hides it.
+     */
+    private val rootNoteState = MutableStateFlow<String?>(null)
+
+    /**
+     * Phase 6F: the id of the row whose fix is currently running, so a second
+     * tap on the same row is ignored while `su` may be waiting on Magisk.
+     */
+    private val rootFixingId = MutableStateFlow<String?>(null)
 
     /** Phase 6C (D27): the lock diagnostic. One line, no secrets. */
     private val lockDiagnostics: LockDiagnostics by lazy { LockDiagnostics(applicationContext) }
@@ -306,6 +334,9 @@ class MainActivity : FragmentActivity() {
         biometricEnabledState.value = biometricVault.isEnabled()
         // Phase 6B: seed the autofill row the same way.
         autofillEnabledState.value = AutofillStatus.isEnabled(this)
+        // Phase 6F: seed the "Root setup" rows the same honest way — grant
+        // checks only, NO root call (the first `su` may only happen from a tap).
+        refreshRootRows()
 
         // Sync status follows the coordinator while credentials exist (card 2C item 2).
         lifecycleScope.launch {
@@ -466,6 +497,15 @@ class MainActivity : FragmentActivity() {
                             autofillNoteState.value = getString(R.string.autofill_cannot_open_settings)
                         }
                     },
+                    onRootAction = { id ->
+                        // Phase 6F: the row id is one of RootAction's ids (never
+                        // free text); the fix runs only from this tap.
+                        onRootAction(id)
+                    },
+                    onCheckRoot = {
+                        // Phase 6F: `su -c id` only from this tap, never automatically.
+                        onCheckRoot()
+                    },
                 )
             }
 
@@ -496,6 +536,8 @@ class MainActivity : FragmentActivity() {
                         autofillEnabled = autofillEnabledState.collectAsState().value,
                         autofillNote = autofillNoteState.collectAsState().value,
                         lockDiagnostic = lockDiagnosticState.collectAsState().value,
+                        rootRows = rootRowsState.collectAsState().value,
+                        rootNote = rootNoteState.collectAsState().value,
                     ),
                     settingsCallbacks = settingsCallbacks,
                     onCopyText = { label, value -> vaultClipboard.copySensitive(label, value) },
@@ -569,6 +611,9 @@ class MainActivity : FragmentActivity() {
         // Phase 6B: the owner may just have come back from the system's
         // choose-autofill-service screen, so re-read the answer.
         autofillEnabledState.value = AutofillStatus.isEnabled(this)
+        // Phase 6F: the same for the root-setup rows (grants may have changed
+        // in the system's screens). Grant checks only; still no root call.
+        refreshRootRows()
         // Phase 5B: the auto fingerprint prompt. The gate collector may have seen
         // AppGate.Locked while the activity was still stopped (cold start: the
         // collector replays the current gate during onCreate) and correctly skipped;
@@ -708,6 +753,80 @@ class MainActivity : FragmentActivity() {
             biometricNoteState.value = "You will be asked after your next password unlock."
         }
         refreshBiometricSettings()
+    }
+
+    /**
+     * Phase 6F: rebuild the "Root setup" rows from the real grants (no root
+     * needed, no prompt possible). Called when Settings opens, on return from
+     * a system screen (onStart) and after every check or fix. The sentences
+     * are fixed (RootActions.statusLine); nothing variable can enter a row.
+     */
+    private fun refreshRootRows() {
+        val rootKnown = rootKnownState.value
+        rootRowsState.value = RootAction.entries.map { action ->
+            val granted = RootStatus.grantedFor(this, action)
+            RootRowState(
+                id = action.id,
+                title = RootActions.titleFor(action),
+                status = RootActions.statusLine(granted, rootKnown),
+                canFix = !granted,
+            )
+        }
+    }
+
+    /**
+     * Phase 6F: the "Check root" tap. `su -c id` runs ONLY here (the first
+     * call shows Magisk's own prompt, which is expected from a tap). The
+     * answer becomes one fixed sentence and re-skins the rows; rootKnown is
+     * remembered so the other rows can say "needs root" honestly.
+     */
+    private fun onCheckRoot() {
+        if (rootNoteState.value == "Working...") return
+        rootNoteState.value = "Working..."
+        lifecycleScope.launch {
+            val hasRoot = RootShell.hasRoot()
+            rootKnownState.value = hasRoot
+            rootNoteState.value = if (hasRoot) "Root present" else "Needs root"
+            refreshRootRows()
+        }
+    }
+
+    /**
+     * Phase 6F: a fix tap on one row. The id is one of the [RootAction] ids
+     * (the UI passes only row ids, never free text); the command list comes
+     * from RootActions.commandFor, so this is the ONLY text that reaches `su`.
+     * While it runs, the row says the fixed sentence "Working..."; afterwards
+     * the grant is re-read (no root) and the row speaks for itself. A
+     * rootMissing result (no `su`, or Magisk denied) shows "Needs root". No
+     * command output, exit code or exception text ever reaches the UI.
+     */
+    private fun onRootAction(id: String) {
+        val action = RootAction.entries.firstOrNull { it.id == id } ?: return
+        if (rootFixingId.value != null) return
+        rootFixingId.value = id
+        updateRootRow(id) { it.copy(status = "Working...") }
+        lifecycleScope.launch {
+            val result: RootResult = try {
+                RootShell.run(RootActions.commandFor(action, packageName))
+            } catch (_: IllegalArgumentException) {
+                RootResult(ok = false, rootMissing = true)
+            }
+            if (result.rootMissing) rootKnownState.value = false
+            rootFixingId.value = null
+            // The honest re-read: the grant checks need no root and run on the
+            // main thread immediately (they are local framework calls).
+            refreshRootRows()
+            if (result.rootMissing) {
+                updateRootRow(id) { it.copy(status = "Needs root") }
+            }
+        }
+    }
+
+    /** Phase 6F: rewrite one row (by id) in place, leaving the others untouched. */
+    private fun updateRootRow(id: String, transform: (RootRowState) -> RootRowState) {
+        rootRowsState.value = rootRowsState.value.map { row ->
+            if (row.id == id) transform(row) else row
+        }
     }
 
     /**
