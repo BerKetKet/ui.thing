@@ -47,6 +47,18 @@ data class PermissionStatusRow(
     val status: String,
 )
 
+/**
+ * Phase 6F: one "Root setup" row (a capability to check or fix with `su`).
+ * Defined here, in `vault.ui`, with NO import of `rx.beta.blocker` — the host
+ * fills title, status and canFix from the rootsetup layer's fixed values.
+ */
+data class RootRowState(
+    val id: String,
+    val title: String,
+    val status: String,
+    val canFix: Boolean,
+)
+
 data class SettingsUiState(
     val koofrStatus: String,
     val magicLinkSenders: List<String>,
@@ -71,6 +83,14 @@ data class SettingsUiState(
     val autofillNote: String? = null,
     /** Phase 6C (D27): the one-line lock diagnostic. Empty hides it. */
     val lockDiagnostic: String = "",
+    /**
+     * Phase 6F: the "Root setup" rows (one per capability), with the fixed
+     * sentences from the rootsetup layer. Defaulted empty so the section is
+     * hidden and every existing call site compiles unchanged.
+     */
+    val rootRows: List<RootRowState> = emptyList(),
+    /** Phase 6F: one fixed sentence about root, shown under the "Check root" row. Null hides it. */
+    val rootNote: String? = null,
 )
 
 data class SettingsCallbacks(
@@ -94,6 +114,13 @@ data class SettingsCallbacks(
      * host catches ActivityNotFoundException and shows a fixed sentence instead.
      */
     val onOpenAutofillSettings: () -> Unit = {},
+    /**
+     * Phase 6F: a tap on one "Root setup" row's fix (the row id — one of the
+     * `RootAction` ids — never free text). The host runs the `su` fix for it.
+     */
+    val onRootAction: (String) -> Unit = {},
+    /** Phase 6F: a tap on the "Check root" row. Runs `su -c id` and reports a fixed sentence. */
+    val onCheckRoot: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -538,6 +565,87 @@ fun SettingsScreen(
                             .padding(top = 8.dp)
                             .testTag("settings_autofill_note"),
                     )
+                }
+
+                // Phase 6F: "Root setup" — hidden until the host seeds the rows.
+                if (state.rootRows.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    SettingsSectionHeader("Root setup")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .noRippleClickable { callbacks.onCheckRoot() }
+                            .testTag("settings_check_root")
+                            .semantics { role = Role.Button }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        BasicText(
+                            text = "Check root",
+                            style = TextStyle(
+                                color = VaultColors.Text,
+                                fontSize = 14.sp,
+                                fontFamily = FontFamily.Default,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        state.rootNote?.let { note ->
+                            BasicText(
+                                text = note,
+                                style = TextStyle(
+                                    color = VaultColors.TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontFamily = FontFamily.Default,
+                                ),
+                            )
+                        }
+                    }
+                    VaultDivider()
+                    state.rootRows.forEach { row ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .then(
+                                    if (row.canFix) {
+                                        Modifier.noRippleClickable { callbacks.onRootAction(row.id) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("settings_root_${row.id}")
+                                .then(
+                                    if (row.canFix) {
+                                        Modifier.semantics { role = Role.Button }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(vertical = 10.dp),
+                        ) {
+                            BasicText(
+                                text = row.title,
+                                style = TextStyle(
+                                    color = VaultColors.Text,
+                                    fontSize = 14.sp,
+                                    fontFamily = FontFamily.Default,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            BasicText(
+                                text = row.status,
+                                style = TextStyle(
+                                    color = VaultColors.TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontFamily = FontFamily.Default,
+                                ),
+                            )
+                        }
+                        VaultDivider()
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
