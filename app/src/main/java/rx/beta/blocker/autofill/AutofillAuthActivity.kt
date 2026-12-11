@@ -44,6 +44,12 @@ class AutofillAuthActivity : FragmentActivity() {
     private var passwordId: android.view.autofill.AutofillId? = null
 
     /**
+     * Phase 6E: the one-time-code box of a two-factor page, carried the same way.
+     * When it is the ONLY id the launch is an OTP fill (the code case below).
+     */
+    private var otpId: android.view.autofill.AutofillId? = null
+
+    /**
      * D26 + 6D: the unlock flow shared with the save activity (extracted verbatim
      * from this class; the behavior is unchanged). `null` error + not busy + panel
      * hidden = the fully-transparent state.
@@ -72,14 +78,16 @@ class AutofillAuthActivity : FragmentActivity() {
 
         usernameId = idExtra(EXTRA_USERNAME_ID)
         passwordId = idExtra(EXTRA_PASSWORD_ID)
+        otpId = idExtra(EXTRA_OTP_ID)
         target = FillTarget(
             packageName = intent.getStringExtra(EXTRA_PACKAGE),
             webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN),
             webScheme = intent.getStringExtra(EXTRA_WEB_SCHEME),
         )
-        if ((usernameId == null && passwordId == null) || target == null) {
+        if ((usernameId == null && passwordId == null && otpId == null) || target == null) {
             // A malformed launch (not from our IntentSender): nothing to fill. Either id
-            // may be null (password-only screens, 6C username-only fills), never both.
+            // may be null (password-only screens, 6C username-only fills, 6E OTP-only
+            // fills), never all three.
             finishCanceled()
             return
         }
@@ -125,6 +133,15 @@ class AutofillAuthActivity : FragmentActivity() {
      * After a SUCCESSFUL fill, arm the idle lock (D23): this activity must not set
      * autoLocker.foreground (only MainActivity does), so the arm is real.
      *
+     * Phase 6E: when the launch carried an OTP id (a two-factor page that was filled
+     * while locked), the same flow runs with the OTP candidates instead: the matches
+     * filtered to the entries that HAVE a TOTP secret, one dataset each, the row
+     * showing the entry title and the FIXED sentence "Authenticator code", the
+     * value the CURRENT code computed at response time (short-lived; a late tap
+     * still fills what it has — accepted, same as the service). NO SaveInfo is ever
+     * built for this case (nothing to save on a two-factor page). Never a code,
+     * secret, title or URL in any toast, extra or log.
+     *
      * Dataset.Builder.setValue is the API 26+ form; the setField replacement is API
      * 33 only and minSdk is 28 (D24), so setValue is the only cross-device form.
      */
@@ -137,6 +154,8 @@ class AutofillAuthActivity : FragmentActivity() {
             finishCanceled()
             return
         }
+        val otpId = this.otpId
+        val isOtpFill = usernameId == null && passwordId == null && otpId != null
         val flowKey = flowKey(target)
         lifecycleScope.launch {
             val entries = try {
@@ -150,7 +169,27 @@ class AutofillAuthActivity : FragmentActivity() {
                 ?.let { EntryMatcher.pickMatches(target, it) }
                 ?.let { EntryMatcher.orderWithPreferred(it, AutofillFlow.memory.recall(flowKey)) }
                 .orEmpty()
-            if (matches.isEmpty()) {
+            // Phase 6E: the OTP candidates (only the matches with a TOTP secret).
+            val candidates = if (isOtpFill) {
+                val otpIds = try {
+                    autofillVault.otpIds()
+                } catch (e: Exception) {
+                    null
+                }
+                if (otpIds == null) {
+                    Toast.makeText(
+                        applicationContext,
+                        getText(R.string.autofill_no_match),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finishCanceled()
+                    return@launch
+                }
+                OtpPick.withOtp(matches, otpIds)
+            } else {
+                matches
+            }
+            if (candidates.isEmpty()) {
                 Toast.makeText(
                     applicationContext,
                     getText(R.string.autofill_no_match),
@@ -160,7 +199,26 @@ class AutofillAuthActivity : FragmentActivity() {
                 return@launch
             }
             val builder = FillResponse.Builder()
-            for (entry in matches) {
+            for (entry in candidates) {
+                if (isOtpFill) {
+                    // The OTP dataset: the fixed "Authenticator code" second line and
+                    // the CURRENT code as the value. A null code skips the row, never
+                    // fails the whole response (another entry may still answer).
+                    val code = try {
+                        autofillVault.totpCode(entry.id)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (code == null) continue
+                    val presentation = android.widget.RemoteViews(packageName, R.layout.autofill_item)
+                    presentation.setTextViewText(R.id.autofill_item_title, entry.title)
+                    presentation.setTextViewText(R.id.autofill_item_username, getText(R.string.autofill_otp_code))
+                    val dataset = Dataset.Builder(presentation)
+                    dataset.setId(entry.id)
+                    dataset.setValue(otpId, android.view.autofill.AutofillValue.forText(code))
+                    builder.addDataset(dataset.build())
+                    continue
+                }
                 val credentials = try {
                     autofillVault.credentials(entry.id)
                 } catch (e: Exception) {
@@ -224,6 +282,9 @@ class AutofillAuthActivity : FragmentActivity() {
         const val EXTRA_WEB_SCHEME = "rx.beta.blocker.autofill.WEB_SCHEME"
         const val EXTRA_USERNAME_ID = "rx.beta.blocker.autofill.USERNAME_ID"
         const val EXTRA_PASSWORD_ID = "rx.beta.blocker.autofill.PASSWORD_ID"
+
+        /** Phase 6E: the OTP box's id (a two-factor page). */
+        const val EXTRA_OTP_ID = "rx.beta.blocker.autofill.OTP_ID"
     }
 
 }

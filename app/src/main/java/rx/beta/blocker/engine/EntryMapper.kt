@@ -97,6 +97,41 @@ object EntryMapper {
         return rows
     }
 
+    /**
+     * Phase 6E (the one helper this card allows in this file): the ids of visible
+     * entries that carry an OTP definition, for the autofill two-factor path.
+     *
+     * Cheap and secret-free by construction:
+     * - it walks the same visible entries as [summaries] and [urlRows] (Recycle Bin
+     *   and Templates skipped by [walkVisible]);
+     * - an entry counts when its raw OTP fields parse into an [OtpElement] of type
+     *   TOTP with a NON-NULL secret — exactly the definition `repository.totp(id)`
+     *   uses before it starts emitting, so the ids here are precisely the ids that
+     *   flow can emit a code for. HOTP entries and entries whose otp URI did not
+     *   parse are excluded, exactly like the ticking flow;
+     * - no password is decoded: `getOtpElement()` reads the OTP fields
+     *   (`otp`, `TOTP Seed`, the KeePass2 `TimeOtp-*` set, ...) straight off the raw
+     *   entry and never touches the password or notes. The returned set is ids only,
+     *   so nothing secret can leak through it;
+     * - the parsed element is `clear()`ed per entry (constraint 5: the decoded
+     *   secret bytes are wiped, not left on the heap).
+     */
+    fun otpIds(database: DatabaseInfo): Set<String> {
+        val root = database.rootGroup ?: return emptySet()
+        val ids = mutableSetOf<String>()
+        walkVisible(root, emptyList(), database) { entry, _ ->
+            val element = entry.getOtpElement()
+            if (element != null &&
+                element.type == OtpType.TOTP &&
+                element.secret != null
+            ) {
+                ids.add(entry.nodeId.id.toString())
+            }
+            element?.clear()
+        }
+        return ids
+    }
+
     /** The autofill index row: exactly the fields the fill path reads, no password. */
     data class UrlRow(val id: String, val title: String, val username: String, val url: String)
 

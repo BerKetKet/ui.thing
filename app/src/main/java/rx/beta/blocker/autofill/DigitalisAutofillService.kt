@@ -291,23 +291,24 @@ class DigitalisAutofillService : AutofillService() {
         //    offer a dropdown of vault contents.
         if (screen.packageName == packageName) return null
 
-        // 3. Classify. Three cases now (Phase 6C): a password screen (6B behavior),
-        //    a username-only screen (a FOCUSED, signalled username field and no
-        //    password field anywhere — the email-first login page), or nothing.
+        // 3. Classify. Four cases now (Phase 6E): a password screen (6B behavior),
+        //    a username-only screen (6C), an OTP-only screen (6E: a two-factor page
+        //    whose code box the owner tapped), or nothing.
         val fields = FieldClassifier.classify(screen.nodes) ?: return null
 
         val usernameId = screen.idOf(fields.usernameKey)
         val passwordId = screen.idOf(fields.passwordKey)
-        val fillableIds = listOfNotNull(usernameId, passwordId).toTypedArray()
+        val otpId = screen.idOf(fields.otpKey)
+        val fillableIds = listOfNotNull(usernameId, passwordId, otpId).toTypedArray()
         if (fillableIds.isEmpty()) return null
 
         // The target's web origin is the origin of the nodes we would FILL, never "the first
         // domain anywhere on the page": a legitimate page can embed a hostile iframe, and
         // the framework reports each node's own origin. The origin of the PASSWORD node is
         // the reference when there is one (6B), of the USERNAME node when there is not
-        // (6C username-only). If the username and password nodes do not share one origin,
-        // fill nothing.
-        val originKey = fields.passwordKey ?: fields.usernameKey ?: return null
+        // (6C username-only), of the OTP node on a two-factor page (6E). If the username
+        // and password nodes do not share one origin, fill nothing.
+        val originKey = fields.passwordKey ?: fields.usernameKey ?: fields.otpKey ?: return null
         val webDomain = screen.domainOf(originKey)
         val webScheme = screen.schemeOf(originKey)
         if (fields.passwordKey != null && fields.usernameKey != null &&
@@ -328,17 +329,28 @@ class DigitalisAutofillService : AutofillService() {
 
         // 4. Locked: ONE response-level authentication row. It leaks nothing about
         //    which entries exist; the auth activity re-runs the matching after unlock.
-        //    The row carries the username id, plus the password id when there is one.
+        //    The row carries the fillable ids: username and password, or the OTP id
+        //    alone on a two-factor page (6E).
         if (!container.engine.isOpen) {
-            val intentSender = authIntentSender(target, usernameId, passwordId) ?: return null
+            val intentSender = authIntentSender(target, usernameId, passwordId, otpId) ?: return null
             val response = FillResponse.Builder()
                 .setAuthentication(fillableIds, intentSender, lockedPresentation())
-            attachSave(response, saveInfoFor(fields, usernameId, passwordId), target)
+            // Phase 6E: NO SaveInfo on an OTP page (nothing to save there; the card's
+            // rule). Password and username pages keep the 6D save behavior.
+            if (fields.otpKey == null) {
+                attachSave(response, saveInfoFor(fields, usernameId, passwordId), target)
+            }
             return response.build()
         }
 
         // 5. Open: match, order with the previous page's choice first (Phase 6C), and
-        //    only matching entries become datasets (max 20, D25).
+        //    only matching entries become datasets (max 20, D25). Phase 6E: on an
+        //    OTP page only the matches that HAVE a TOTP secret become datasets, the
+        //    row shows the fixed sentence "Authenticator code" instead of the
+        //    username, and the filled value is the CURRENT code computed at response
+        //    time (short-lived by nature; if the dataset is tapped more than a few
+        //    seconds later the framework still fills what it has — accepted, see the
+        //    report).
         val entries = autofillVault.urlEntries()
         val matches = entries?.let {
             EntryMatcher.orderWithPreferred(
@@ -347,12 +359,28 @@ class DigitalisAutofillService : AutofillService() {
             )
         }.orEmpty()
 
+        // Phase 6E: on a two-factor page the candidates are the matches with a TOTP
+        // secret. The id set comes from the cheap password-free walk; when it cannot
+        // be read (never expected here — the vault is open), no OTP datasets are
+        // offered rather than guessing.
+        val candidates = if (fields.otpKey != null) {
+            val otpIds = try {
+                autofillVault.otpIds()
+            } catch (e: Exception) {
+                null
+            } ?: return null
+            OtpPick.withOtp(matches, otpIds)
+        } else {
+            matches
+        }
+
         // Phase 6D (D28): the save offer must be attached even when there is nothing
         // to fill (a brand-new site). A response with ONLY a SaveInfo is valid by the
         // framework, so the no-match case now returns it instead of null whenever the
         // screen can carry a save (a password field, or the username-only flow page).
-        val saveInfo = saveInfoFor(fields, usernameId, passwordId)
-        if (matches.isEmpty()) {
+        // Phase 6E: an OTP page NEVER carries a SaveInfo (nothing to save there).
+        val saveInfo = if (fields.otpKey == null) saveInfoFor(fields, usernameId, passwordId) else null
+        if (candidates.isEmpty()) {
             if (saveInfo == null) return null
             val only = FillResponse.Builder()
             attachSave(only, saveInfo, target)
@@ -360,11 +388,19 @@ class DigitalisAutofillService : AutofillService() {
         }
 
         val builder = FillResponse.Builder()
-        for (entry in matches) {
-            val dataset = dataset(entry, usernameId, passwordId) ?: continue
+        for (entry in candidates) {
+            val dataset = if (fields.otpKey != null) {
+                otpDataset(entry, otpId)
+            } else {
+                dataset(entry, usernameId, passwordId)
+            } ?: continue
             builder.addDataset(dataset)
         }
-        attachSave(builder, saveInfo, target)
+        if (fields.otpKey == null) {
+            attachSave(builder, saveInfo, target)
+        } else {
+            builder.setClientState(clientState(target))
+        }
 
         // 6. Arm the idle lock (D23): a fill counts as a use. No-op while the app is in front.
         container.autoLocker.arm(container.settingsStore.lockTimeout)
@@ -490,6 +526,18 @@ class DigitalisAutofillService : AutofillService() {
         return views
     }
 
+    /**
+     * Phase 6E: the dropdown row for an OTP dataset: the entry title and the FIXED
+     * second line "Authenticator code". NEVER the code itself (the row is rendered
+     * before any tap, and a screenshot of the dropdown would then carry a live code).
+     */
+    private fun otpPresentation(entry: UrlEntry): RemoteViews {
+        val views = RemoteViews(packageName, R.layout.autofill_item)
+        views.setTextViewText(R.id.autofill_item_title, entry.title)
+        views.setTextViewText(R.id.autofill_item_username, getText(R.string.autofill_otp_code))
+        return views
+    }
+
     /** The locked row: one fixed sentence, nothing about any entry. */
     private fun lockedPresentation(): RemoteViews {
         val views = RemoteViews(packageName, R.layout.autofill_item)
@@ -538,16 +586,53 @@ class DigitalisAutofillService : AutofillService() {
     }
 
     /**
-     * The explicit IntentSender into the auth activity, carrying the target and both
+     * Phase 6E: a dataset for one entry's CURRENT authenticator code. The row shows
+     * the entry title and the fixed sentence "Authenticator code" (never the code
+     * itself); the VALUE is the code computed at response time through the existing
+     * TOTP code path (`repository.totp(id)`'s computation, reused — see
+     * [AutofillVault.totpCode]). Codes are short-lived: if the dataset is chosen
+     * more than a few seconds after this response was built, the framework still
+     * fills what it has (an expired code), which is accepted — the owner sees the
+     * countdown on the entry panel and can re-tap. A null code (entry lost its TOTP
+     * between the id walk and here, the vault locked under us, a blank code) means
+     * the dataset is skipped, never an error message (no text may reach the user).
+     *
+     * setValue is the API 26+ form; the setField replacement is API 33 only and
+     * minSdk is 28 (D24), same suppression reasoning as [dataset].
+     */
+    @Suppress("DEPRECATION")
+    private suspend fun otpDataset(entry: UrlEntry, otpId: AutofillId?): Dataset? {
+        if (otpId == null) return null
+        val code = try {
+            autofillVault.totpCode(entry.id)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val builder = Dataset.Builder(otpPresentation(entry))
+        // Phase 6C rule carried over: the dataset id is what a DATASET_SELECTED
+        // event reports back, so the flow memory can promote this entry on the next
+        // page of the same site.
+        builder.setId(entry.id)
+        // The one unavoidable String: the code itself. Created here, handed to the
+        // framework, dropped immediately; never logged, never in any extra.
+        builder.setValue(otpId, AutofillValue.forText(code))
+        return builder.build()
+    }
+
+    /**
+     * The explicit IntentSender into the auth activity, carrying the target and the
      * field ids. FLAG_CANCEL_CURRENT or FLAG_MUTABLE: the framework must be able to
      * fill its own extras into the intent it launches (confirmed against the
      * PendingIntent and AutofillManager references: a mutable, non-stack intent is
-     * what the authentication flow requires).
+     * what the authentication flow requires). Phase 6E: the OTP id rides along as a
+     * new extra; the existing extras keep their names and meanings, so every old
+     * launch still works.
      */
     private fun authIntentSender(
         target: FillTarget,
         usernameId: AutofillId?,
         passwordId: AutofillId?,
+        otpId: AutofillId? = null,
     ): IntentSender? {
         val intent = Intent(this, AutofillAuthActivity::class.java).apply {
             putExtra(AutofillAuthActivity.EXTRA_PACKAGE, target.packageName)
@@ -555,6 +640,7 @@ class DigitalisAutofillService : AutofillService() {
             putExtra(AutofillAuthActivity.EXTRA_WEB_SCHEME, target.webScheme)
             putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, usernameId)
             putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, passwordId)
+            putExtra(AutofillAuthActivity.EXTRA_OTP_ID, otpId)
         }
         val pending = PendingIntent.getActivity(
             this,
