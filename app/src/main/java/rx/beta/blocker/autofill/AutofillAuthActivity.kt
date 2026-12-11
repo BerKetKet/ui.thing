@@ -12,12 +12,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import rx.beta.blocker.DigitalisApp
 import rx.beta.blocker.R
-import rx.beta.blocker.engine.VaultEngine
-import rx.beta.blocker.unlock.BiometricVault
 
 /**
  * Phase 6B (D25): the authentication screen behind the "Digitalis is locked. Tap to
@@ -47,16 +44,11 @@ class AutofillAuthActivity : FragmentActivity() {
     private var passwordId: android.view.autofill.AutofillId? = null
 
     /**
-     * D26: the tiny local state. `null` error + not busy + panel hidden = the
-     * fully-transparent state (the fingerprint prompt is up, or an unlock is
-     * running); a non-null error or a cancelled prompt shows the small panel.
+     * D26 + 6D: the unlock flow shared with the save activity (extracted verbatim
+     * from this class; the behavior is unchanged). `null` error + not busy + panel
+     * hidden = the fully-transparent state.
      */
-    private val unlocking = MutableStateFlow(false)
-    private val panelVisible = MutableStateFlow(false)
-    private val lockError = MutableStateFlow<String?>(null)
-
-    /** True while the fingerprint prompt is up, so two triggers never stack. */
-    private var biometricPromptShowing = false
+    private val unlockFlow = AutofillUnlockFlow(this)
 
     /** True after a fill has been handed back, so back/finish cannot fill twice. */
     private var answered = false
@@ -102,9 +94,9 @@ class AutofillAuthActivity : FragmentActivity() {
         })
 
         setContent {
-            val busy by unlocking.collectAsState()
-            val panel by panelVisible.collectAsState()
-            val error by lockError.collectAsState()
+            val busy by unlockFlow.unlocking.collectAsState()
+            val panel by unlockFlow.panelVisible.collectAsState()
+            val error by unlockFlow.lockError.collectAsState()
             // D26: while no panel is showing, the activity draws NOTHING — fully
             // transparent, the page being logged into stays visible and the only
             // thing over it is the system fingerprint dialog. The small bottom panel
@@ -112,91 +104,20 @@ class AutofillAuthActivity : FragmentActivity() {
             if (panel) {
                 AutofillUnlockPanel(
                     busy = busy,
-                    biometricAvailable = container.biometricVault.isAvailable() &&
-                        container.biometricVault.isEnabled(),
+                    biometricAvailable = unlockFlow.biometricAvailable(),
                     lockError = error,
-                    onUnlock = { password -> onUnlock(password) },
-                    onUseBiometrics = { maybePromptBiometrics(force = true) },
+                    onUnlock = { password -> unlockFlow.onUnlock(password) },
+                    onUseBiometrics = { unlockFlow.maybePromptBiometrics(force = true) },
                     onCancel = { finishCanceled() },
                 )
             }
         }
 
-        if (container.engine.isOpen) {
-            // Already open (an autofill unlock raced a manual one): fill at once.
-            fillAndFinish()
-        } else if (container.biometricVault.isEnabled()) {
-            // D26: the fingerprint prompt once, automatically, with NOTHING drawn
-            // behind it but the page. Cancel or failure swaps in the small panel.
-            maybePromptBiometrics(force = false)
-        } else {
-            // No biometrics: straight to the small panel.
-            panelVisible.value = true
-        }
+        unlockFlow.onUnlocked = { fillAndFinish() }
+        unlockFlow.start()
     }
 
 
-
-    /**
-     * Unlock from the panel's password field or the fingerprint, with MainActivity's
-     * mapping. Phase 6C (D26): NO `syncController.onUnlocked()` any more — the fill
-     * must never wait on, or start, a sync; a running merge holds the engine lock and
-     * would block this very read. Sync still happens when the app opens and after
-     * saves, as before.
-     */
-    private fun onUnlock(password: CharArray, fromBiometric: Boolean = false) {
-        unlocking.value = true
-        lifecycleScope.launch {
-            try {
-                when (val result = container.repository.unlock(password)) {
-                    VaultEngine.UnlockResult.Ok -> fillAndFinish()
-                    VaultEngine.UnlockResult.WrongPassword -> {
-                        if (fromBiometric) {
-                            // The stored ciphertext is stale: same fixed text as
-                            // MainActivity, and the blob is wiped for the same reason.
-                            container.biometricVault.wipe()
-                            lockError.value = "Fingerprint unlock was reset. Use your password."
-                        } else {
-                            lockError.value = "Wrong password"
-                        }
-                    }
-                    is VaultEngine.UnlockResult.Failed ->
-                        lockError.value = result.message
-                }
-            } finally {
-                password.fill('\u0000')
-                unlocking.value = false
-            }
-        }
-    }
-
-    /**
-     * The automatic fingerprint prompt (once) or the glyph button (forced). D26: a
-     * cancel or failure no longer leaves a full Digitalis screen — it swaps in the
-     * small bottom panel over the still-visible page.
-     */
-    private fun maybePromptBiometrics(force: Boolean) {
-        if (biometricPromptShowing) return
-        biometricPromptShowing = true
-        container.biometricVault.unlock(this) { outcome ->
-            biometricPromptShowing = false
-            when (outcome) {
-                is BiometricVault.UnlockOutcome.Password ->
-                    onUnlock(outcome.chars, fromBiometric = true)
-                // Cancel: the owner stays on the page, with the small panel to type
-                // into if that was a tap-miss rather than a choice.
-                BiometricVault.UnlockOutcome.Cancelled -> panelVisible.value = true
-                BiometricVault.UnlockOutcome.Invalidated -> {
-                    lockError.value = "Fingerprint changed. Use your password."
-                    panelVisible.value = true
-                }
-                BiometricVault.UnlockOutcome.Failed -> {
-                    lockError.value = "Fingerprint unlock is locked. Use your password."
-                    panelVisible.value = true
-                }
-            }
-        }
-    }
 
     /**
      * Re-run the matching for the carried target, build the datasets, hand the

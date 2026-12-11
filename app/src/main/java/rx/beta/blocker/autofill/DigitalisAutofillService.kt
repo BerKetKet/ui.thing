@@ -13,7 +13,10 @@ import android.service.autofill.FillEventHistory
 import android.service.autofill.FillContext
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.os.Build
+import android.os.Bundle
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
@@ -46,12 +49,21 @@ class DigitalisAutofillService : AutofillService() {
     /** The work budget. A slow answer is worse than no answer. */
     private val fillTimeoutMs = 3_000L
 
+    /** Phase 6D: the save budget (the card's 5 seconds). */
+    private val saveTimeoutMs = 5_000L
+
+    /** The save intent's request code (distinct from the fill intent's). */
+    private val saveRequestCode = 1
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** The autofill-side reads over the same engine the activity uses (D23). */
     private val autofillVault: AutofillVault by lazy {
         AutofillVault((application as DigitalisApp).container)
     }
+
+    /** Phase 6D: the shared structure walker (the fill path's own walk, extracted). */
+    private val walker = StructureWalker(maxNodes)
 
     private val container get() = (application as DigitalisApp).container
 
@@ -71,6 +83,8 @@ class DigitalisAutofillService : AutofillService() {
      */
     override fun onConnected() {
         AutofillIndex.observeLocks(container)
+        // Phase 6D (D28): a parked save is wiped the moment the vault locks.
+        PendingSaveStore.observeLocks(container)
         // D27: when the process starts HERE, this is the process-start record; when
         // the app already ran, this is a no-op refresh of the same process's record.
         rx.beta.blocker.unlock.LockDiagnostics(applicationContext).recordProcessStart()
@@ -146,17 +160,132 @@ class DigitalisAutofillService : AutofillService() {
         }
     }
 
+    /**
+     * Phase 6D (D28): the save path. Read ALL fill contexts (oldest first — the
+     * multi-page login's username lives in an EARLIER context), find the typed
+     * values, decide, and store — or park the login for the save activity when the
+     * vault is locked.
+     *
+     * The 5-second budget and the never-fail rules match the fill path: on any
+     * failure the answer is `onSuccess()` with nothing saved (never `onFailure`
+     * with a message; never exception text anywhere).
+     */
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        // Saving is a later card; the safe answer is "handled with nothing saved".
-        callback.onSuccess()
+        scope.launch {
+            try {
+                withTimeout(saveTimeoutMs) { handleSave(request, callback) }
+            } catch (e: Exception) {
+                // Wipe nothing extra here: handleSave owns its arrays and wipes them
+                // in its own finally. Answer the safe "handled, nothing saved".
+                withContext(Dispatchers.Main) { callback.onSuccess() }
+            }
+        }
+    }
+
+    /** The save work itself, inside the budget. */
+    private suspend fun handleSave(request: SaveRequest, callback: SaveCallback) {
+        val captured = captureLogin(request)
+        if (captured == null) {
+            withContext(Dispatchers.Main) { callback.onSuccess() }
+            return
+        }
+        // Ownership: false until the login is parked in PendingSaveStore, at which
+        // point the STORE owns it (and wipes it on expiry, lock or replacement).
+        // Every other way out of this function wipes it here.
+        var parked = false
+        try {
+            if (entryUrlFor(captured.target) == null) {
+                withContext(Dispatchers.Main) { callback.onSuccess() }
+                return
+            }
+            if (container.engine.isOpen) {
+                saveExecutor.perform(captured)
+                // D23: a save counts as a use.
+                container.autoLocker.arm(container.settingsStore.lockTimeout)
+                withContext(Dispatchers.Main) { callback.onSuccess() }
+                return
+            }
+            // Vault locked: park the login (its own 2-minute expiry, wiped on lock
+            // events) and answer with the save-intent sender, which launches the
+            // save activity over the page with NO secret in the extras.
+            PendingSaveStore.park(captured)
+            parked = true
+            val intentSender = saveIntentSender()
+            if (intentSender == null) {
+                PendingSaveStore.clear()
+                parked = false
+                withContext(Dispatchers.Main) { callback.onSuccess() }
+                return
+            }
+            withContext(Dispatchers.Main) { callback.onSuccess(intentSender) }
+        } finally {
+            if (!parked) captured.wipe()
+        }
+    }
+
+    /**
+     * Walk every fill context (oldest first) and capture the login: the LAST
+     * password field with a non-blank text value, and the username nearest to it —
+     * a username field in the SAME context when there is one, otherwise the last
+     * non-blank username value in an EARLIER context (the email-on-page-one flow).
+     * The target comes from the context holding the password, with the per-node web
+     * origin exactly as the fill path: the username and the password must share it.
+     */
+    private fun captureLogin(request: SaveRequest): CapturedLogin? {
+        // The username seen in an earlier context (the email-on-page-one flow), or
+        // in a username-only context of this same save.
+        var earlierUsername: String? = null
+        for (context in request.fillContexts) {
+            val screen = walker.walk(context.structure) ?: continue
+            if (screen.packageName == packageName) return null
+            val fields = FieldClassifier.classify(screen.nodes) ?: continue
+            if (fields.passwordKey == null) {
+                // No password in this context: remember a typed username value for
+                // a later page (the multi-page flow).
+                fields.usernameKey?.let { key ->
+                    val value = screen.valueOf(key)
+                    if (!value.isNullOrBlank()) earlierUsername = value
+                }
+                continue
+            }
+            val passwordKey = fields.passwordKey
+            val passwordValue = screen.valueOf(passwordKey)
+            if (passwordValue.isNullOrBlank()) continue
+            val usernameKey = fields.usernameKey
+            val sameContextUsername = usernameKey?.let { screen.valueOf(it) }
+            val domain = screen.domainOf(passwordKey)
+            val scheme = screen.schemeOf(passwordKey)
+            if (usernameKey != null &&
+                (screen.domainOf(usernameKey) != domain ||
+                    screen.schemeOf(usernameKey) != scheme)
+            ) {
+                // Username and password from different web origins: save nothing.
+                return null
+            }
+            val useUsername = when {
+                !sameContextUsername.isNullOrBlank() -> sameContextUsername
+                !earlierUsername.isNullOrBlank() -> earlierUsername
+                else -> null
+            } ?: return null
+            return CapturedLogin(
+                target = FillTarget(
+                    packageName = screen.packageName,
+                    webDomain = domain,
+                    webScheme = scheme,
+                ),
+                username = useUsername,
+                password = passwordValue.toCharArray(),
+            )
+        }
+        return null
     }
 
     /** The whole decision tree, in the card's order. */
     private suspend fun buildResponse(request: FillRequest): FillResponse? {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
 
-        // 1. Walk the structure once: FieldNodes for autofillable nodes, target data.
-        val screen = walk(structure) ?: return null
+        // 1. Walk the structure once (the shared walker, same as the save path).
+        val screen = walker.walk(structure) ?: return null
 
         // 2. Never fill Digitalis's own screens (D25): our unlock field must never
         //    offer a dropdown of vault contents.
@@ -202,25 +331,40 @@ class DigitalisAutofillService : AutofillService() {
         //    The row carries the username id, plus the password id when there is one.
         if (!container.engine.isOpen) {
             val intentSender = authIntentSender(target, usernameId, passwordId) ?: return null
-            return FillResponse.Builder()
+            val response = FillResponse.Builder()
                 .setAuthentication(fillableIds, intentSender, lockedPresentation())
-                .build()
+            attachSave(response, saveInfoFor(fields, usernameId, passwordId), target)
+            return response.build()
         }
 
         // 5. Open: match, order with the previous page's choice first (Phase 6C), and
         //    only matching entries become datasets (max 20, D25).
-        val entries = autofillVault.urlEntries() ?: return null
-        val matches = EntryMatcher.orderWithPreferred(
-            EntryMatcher.pickMatches(target, entries),
-            AutofillFlow.memory.recall(flowKey),
-        )
-        if (matches.isEmpty()) return null
+        val entries = autofillVault.urlEntries()
+        val matches = entries?.let {
+            EntryMatcher.orderWithPreferred(
+                EntryMatcher.pickMatches(target, it),
+                AutofillFlow.memory.recall(flowKey),
+            )
+        }.orEmpty()
+
+        // Phase 6D (D28): the save offer must be attached even when there is nothing
+        // to fill (a brand-new site). A response with ONLY a SaveInfo is valid by the
+        // framework, so the no-match case now returns it instead of null whenever the
+        // screen can carry a save (a password field, or the username-only flow page).
+        val saveInfo = saveInfoFor(fields, usernameId, passwordId)
+        if (matches.isEmpty()) {
+            if (saveInfo == null) return null
+            val only = FillResponse.Builder()
+            attachSave(only, saveInfo, target)
+            return only.build()
+        }
 
         val builder = FillResponse.Builder()
         for (entry in matches) {
             val dataset = dataset(entry, usernameId, passwordId) ?: continue
             builder.addDataset(dataset)
         }
+        attachSave(builder, saveInfo, target)
 
         // 6. Arm the idle lock (D23): a fill counts as a use. No-op while the app is in front.
         container.autoLocker.arm(container.settingsStore.lockTimeout)
@@ -235,84 +379,91 @@ class DigitalisAutofillService : AutofillService() {
         }
     }
 
-    // --- the AssistStructure walk ---
+    /** The one shared decision-and-write (the save activity runs the same code). */
+    private val saveExecutor: SaveExecutor by lazy { SaveExecutor(container) }
 
-    /** One walked screen: flat FieldNodes in document order plus each node's own web origin. */
-    private class Screen(
-        val packageName: String?,
-        val nodes: List<FieldNode>,
-        val ids: List<AutofillId?>,
-        val domains: List<String?>,
-        val schemes: List<String?>,
-    ) {
-        fun idOf(key: Int?): AutofillId? = key?.let { ids.getOrNull(it) }
-        fun domainOf(key: Int): String? = domains.getOrNull(key)
-        fun schemeOf(key: Int): String? = schemes.getOrNull(key)
+    /**
+     * The save-intent sender into the save activity: NO secret in the extras (the
+     * pending login is keyed by nothing at all — the store holds one login at a
+     * time). The framework launches it over the page the owner is on.
+     */
+    private fun saveIntentSender(): IntentSender? {
+        val intent = Intent(this, AutofillSaveActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            this,
+            SAVE_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return pending.intentSender
     }
 
     /**
-     * Walk every window and view node depth-first, bounded by [maxNodes]. Builds a
-     * FieldNode for every node with a non-null autofillId. Each node gets its OWN web
-     * origin: the node's webDomain and webScheme when it reports one, otherwise the
-     * nearest ancestor's (a frame's fields belong to the frame's origin, not the page's).
+     * Phase 6D (D28): the SaveInfo for a screen. A password screen: required id is
+     * the PASSWORD, the username id is optional — so the dialog waits for a real
+     * password. A username-only flow page: required id is the USERNAME, and
+     * FLAG_DELAY_SAVE postpones the dialog to the page that has the password.
+     *
+     * FLAG_DELAY_SAVE is API 29 (minSdk 28): guarded, and on API 28 the multi-page
+     * flow simply does not get the postponed-dialog treatment (the dialog appears
+     * per page as the framework defaults; the devices are 13 and 16, both >= 29).
+     *
+     * FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE is NOT set: it is documented for forms that
+     * disappear without the activity finishing; login pages in browsers finish
+     * (navigate) and the default trigger covers them, and the docs warn it can cause
+     * the dialog to appear EARLY (on soft keyboards dismissing views). The card
+     * asked for the docs' verdict; the docs list it as an alternative trigger, not a
+     * requirement for browsers.
      */
-    private fun walk(structure: AssistStructure): Screen? {
-        val packageName = structure.activityComponent?.packageName
-        val nodes = mutableListOf<FieldNode>()
-        val ids = mutableListOf<AutofillId?>()
-        val domains = mutableListOf<String?>()
-        val schemes = mutableListOf<String?>()
-        var visited = 0
-        for (w in 0 until structure.windowNodeCount) {
-            val root = structure.getWindowNodeAt(w).rootViewNode
-            visited = walkNode(root, visited, nodes, ids, domains, schemes, null, null)
-            if (visited > maxNodes) return null
+    private fun saveInfoFor(
+        fields: Fields,
+        usernameId: AutofillId?,
+        passwordId: AutofillId?,
+    ): SaveInfo? {
+        val builder = if (passwordId != null) {
+            SaveInfo.Builder(
+                SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME,
+                arrayOf(passwordId),
+            )
+        } else if (fields.usernameKey != null && usernameId != null) {
+            // The username-only flow page: required = the username, delayed until a
+            // page with a password arrives.
+            SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(usernameId))
+        } else {
+            return null
         }
-        return Screen(packageName, nodes, ids, domains, schemes)
+        usernameId?.let {
+            if (passwordId != null) builder.setOptionalIds(arrayOf(it))
+        }
+        var flags = 0
+        if (passwordId == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // API 29+: postpone to the password page (the multi-page login).
+            flags = flags or SaveInfo.FLAG_DELAY_SAVE
+        }
+        // Review fix (6D): the PASSWORD page carries NO delay flag. A delayed save is
+        // only shown when a LATER context is committed, so flagging an ordinary
+        // email+password page would postpone its dialog indefinitely. The username-only
+        // page above is the one that waits; the password page that follows commits and
+        // the framework hands onSaveRequest both contexts.
+        if (flags != 0) builder.setFlags(flags)
+        return builder.build()
     }
 
-    /** Depth-first node walk, returning the new visit count. */
-    private fun walkNode(
-        node: AssistStructure.ViewNode,
-        visited: Int,
-        nodes: MutableList<FieldNode>,
-        ids: MutableList<AutofillId?>,
-        domains: MutableList<String?>,
-        schemes: MutableList<String?>,
-        inheritedDomain: String?,
-        inheritedScheme: String?,
-    ): Int {
-        if (visited > maxNodes) return visited
-        val ownDomain = node.webDomain?.takeIf { it.isNotBlank() }
-        val domain = ownDomain ?: inheritedDomain
-        val scheme = if (ownDomain != null) node.webScheme else inheritedScheme
-        val id = node.autofillId
-        if (id != null) {
-            ids.add(id)
-            domains.add(domain)
-            schemes.add(scheme)
-            nodes.add(
-                FieldNode(
-                    key = ids.size - 1,
-                    focused = node.isFocused,
-                    autofillHints = node.autofillHints?.toList().orEmpty(),
-                    inputType = node.inputType,
-                    idEntry = node.idEntry,
-                    hint = node.hint,
-                    htmlType = node.htmlInfo?.attributes
-                        ?.firstOrNull { it.first == "type" }?.second,
-                    htmlAutocomplete = node.htmlInfo?.attributes
-                        ?.firstOrNull { it.first == "autocomplete" }?.second,
-                    visible = node.visibility == android.view.View.VISIBLE,
-                ),
-            )
-        }
-        var count = visited + 1
-        for (i in 0 until node.childCount) {
-            count = walkNode(node.getChildAt(i), count, nodes, ids, domains, schemes, domain, scheme)
-            if (count > maxNodes) return count
-        }
-        return count
+    /** Attach [saveInfo] and the small target client state to a response builder. */
+    private fun attachSave(
+        builder: FillResponse.Builder,
+        saveInfo: SaveInfo?,
+        target: FillTarget,
+    ) {
+        saveInfo?.let { builder.setSaveInfo(it) }
+        builder.setClientState(clientState(target))
+    }
+
+    /** The target identity in the client state: NO secrets, ever. */
+    private fun clientState(target: FillTarget): Bundle = Bundle().apply {
+        putString(ClientStateKeys.PACKAGE, target.packageName)
+        putString(ClientStateKeys.WEB_DOMAIN, target.webDomain)
+        putString(ClientStateKeys.WEB_SCHEME, target.webScheme)
     }
 
     // --- framework plumbing ---

@@ -5,4 +5,8 @@
     <string name="autofill_locked">Digitalis is locked. Tap to unlock</string>
     <string name="autofill_no_match">No login saved for this site</string>
     <string name="autofill_cannot_open_settings">This device cannot open autofill settings</string>
+    <!-- Phase 6D (D28): the save flow's fixed sentences. Never a username, title or URL. -->
+    <string name="autofill_saved">Saved to Digitalis</string>
+    <string name="autofill_updated">Updated in Digitalis</string>
+    <string name="autofill_nothing_to_save">Nothing to save</string>
 </resources>
