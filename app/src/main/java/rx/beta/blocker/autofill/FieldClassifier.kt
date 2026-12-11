@@ -30,10 +30,16 @@ data class FieldNode(
  *   the email first and the password on the next page must offer an entry, but a
  *   search box must not;
  * - no result: both null, the caller offers nothing.
+ *
+ * Phase 6E adds the third fillable kind, the one-time-code box of a two-factor page:
+ * an OTP-ONLY result ([otpKey] not null, both others null), which exists only when
+ * the screen has NO password field and a visible, FOCUSED node is a one-time-code
+ * field. [otpKey] defaults to null so every existing caller and test keeps compiling.
  */
 data class Fields(
     val usernameKey: Int?,
     val passwordKey: Int?,
+    val otpKey: Int? = null,
 )
 
 /**
@@ -54,7 +60,7 @@ data class Fields(
  *    containing `user`, `email`, `login` or `account`; if none of those, the nearest
  *    visible text field before the password field.
  * 3. A null password field means null Fields: v1 fills nothing for screens with no
- *    password field at all.
+ *    password field at all (loosened by Phase 6C below, for username-only screens).
  * 4. Invisible nodes are ignored everywhere.
  */
 object FieldClassifier {
@@ -66,6 +72,9 @@ object FieldClassifier {
 
     /** `TYPE_CLASS_NUMBER` = 0x00000002 */
     const val INPUT_CLASS_NUMBER = 0x00000002
+
+    /** `TYPE_CLASS_PHONE` = 0x00000003 */
+    const val INPUT_CLASS_PHONE = 0x00000003
 
     /** `TYPE_TEXT_VARIATION_PASSWORD` = 0x00000080 */
     const val INPUT_VARIATION_TEXT_PASSWORD = 0x00000080
@@ -90,15 +99,51 @@ object FieldClassifier {
     /** The sign-up hint the framework defines for a new username (Phase 6C). */
     private const val HINT_NEW_USERNAME = "newUsername"
 
+    /**
+     * Phase 6E: the one-time-code autofill hints. `smsOTPCode` is the value of the
+     * framework's `View.AUTOFILL_HINT_SMS_OTP_CODE` (API 28; verified against the
+     * AOSP sources — see the report's signature table), and `one-time-code` is the
+     * value some WebView/Chrome builds report for an HTML `autocomplete="one-time-code"`
+     * input. Both are string literals in this Android-free file, like every other
+     * hint above.
+     */
+    private const val HINT_SMS_OTP_CODE = "smsOTPCode"
+    private const val HINT_ONE_TIME_CODE = "one-time-code"
+
     private val PASSWORD_AUTOCOMPLETE = listOf("current-password", "new-password")
     private val USERNAME_AUTOCOMPLETE = listOf("username", "email")
+
+    /** `one-time-code` as an HTML autocomplete token (Phase 6E). */
+    private const val OTP_AUTOCOMPLETE = "one-time-code"
+
+    /** idEntry or hint words that label a one-time-code box (Phase 6E, the card's list). */
+    private val OTP_ID_HINT_TOKENS = listOf(
+        "otp", "2fa", "mfa", "totp", "verification", "authenticator",
+    )
+
+    /** The exact whole-word tokens that also label a one-time-code box (Phase 6E). */
+    private val OTP_ID_HINT_WHOLE_WORDS = listOf("code", "token")
+
+    /**
+     * Substrings that DISQUALIFY an idEntry or hint from the OTP signals: a zip code,
+     * a promo code, a country or area code and a post code are all real code boxes
+     * that must never be offered an authenticator code. Whole-word tokens are
+     * therefore only matched on words that contain none of these.
+     */
+    private val OTP_EXCLUDED_SUBSTRINGS = listOf(
+        "zip", "post", "promo", "coupon", "country", "area",
+    )
+
     private val USERNAME_ID_HINT_TOKENS = listOf("user", "email", "login", "account")
 
     /**
      * Classify [nodes] (document order, as the caller walked them). Three outcomes:
      *
      * 1. A password field exists: exactly the 6B behavior (username = the nearest
-     *    signalled or plain text field before it). [Fields.passwordKey] not null.
+     *    signalled or plain text field before it). [Fields.passwordKey] not null. A
+     *    page with a password field NEVER yields an OTP key (the password path stays
+     *    exactly as it is; an OTP box on a login-with-2FA-on-the-same-page screen
+     *    is not filled here — see the report).
      * 2. NO password field (Phase 6C): a username-only result is returned ONLY when
      *    some node is a VISIBLE, FOCUSED field with a CLEAR username signal — hint
      *    `username`, `emailAddress` or `newUsername`; htmlAutocomplete containing
@@ -107,10 +152,16 @@ object FieldClassifier {
      *    `account`. A generic focused text field (a search box) yields null, and an
      *    unfocused username field yields null: the owner tapped the field, so the
      *    focused one is the only one that can mean "fill me".
-     * 3. Anything else: null (nothing to offer).
+     * 3. STILL no username-only result (Phase 6E): an OTP-only result is returned
+     *    when some VISIBLE, FOCUSED node is a one-time-code field (see
+     *    [isOtpField] for the exact signals and their exclusions). The numeric
+     *    keyboard alone is never enough — a bare focused text or numeric box with no
+     *    signal is not an OTP field (the phone-number box rule).
+     * 4. Anything else: null (nothing to offer).
      *
-     * A consumer of a username-only result fills ONLY the username; the "no result"
-     * case still means "offer nothing" exactly as in 6B.
+     * Consumers fill ONLY the field kind a non-null key names: a username-only
+     * result fills the username, an OTP-only result fills the code, and the "no
+     * result" case still means "offer nothing" exactly as in 6B.
      */
     fun classify(nodes: List<FieldNode>): Fields? {
         val password = pickPasswordField(nodes)
@@ -120,8 +171,13 @@ object FieldClassifier {
             return Fields(usernameKey = username?.key, passwordKey = password.key)
         }
         // Case 2: username-only, under the strict rule.
-        val username = pickStandaloneUsernameField(nodes) ?: return null
-        return Fields(usernameKey = username.key, passwordKey = null)
+        val username = pickStandaloneUsernameField(nodes)
+        if (username != null) {
+            return Fields(usernameKey = username.key, passwordKey = null)
+        }
+        // Case 3: OTP-only, Phase 6E (no password field, no standalone username field).
+        val otp = pickOtpField(nodes) ?: return null
+        return Fields(usernameKey = null, passwordKey = null, otpKey = otp.key)
     }
 
     /**
@@ -137,6 +193,74 @@ object FieldClassifier {
         nodes
             .filter { it.visible && it.focused && isUsernameOnlySignalField(it) }
             .minByOrNull { it.key }
+
+    /**
+     * The Phase 6E OTP pick: the FOCUSED one-time-code field (visible, per the
+     * general rule 4). First in document order when several qualify (guarded; a real
+     * view tree has one focused node).
+     */
+    private fun pickOtpField(nodes: List<FieldNode>): FieldNode? =
+        nodes
+            .filter { it.visible && it.focused && isOtpField(it) }
+            .minByOrNull { it.key }
+
+    /**
+     * Phase 6E: is this node a one-time-code field?
+     *
+     * The signals (the card's list, ANY one is enough):
+     * - the autofill hint `smsOTPCode` (the framework's SMS one-time-code hint, API
+     *   28) or the hint string `one-time-code`;
+     * - an htmlAutocomplete containing `one-time-code`;
+     * - an idEntry or hint containing `otp`, `2fa`, `mfa`, `totp`, `verification` or
+     *   `authenticator`, or the exact words `code` or `token` as WHOLE words (split
+     *   on non-letters: `my_code_box` has the word `code`, `zipcode` does not), with
+     *   anything containing `zip`, `post`, `promo`, `coupon`, `country` or `area`
+     *   never a signal (the exclusions, tested in [otpTextIsSignal]);
+     * - a focused NUMERIC field (htmlType `tel` or `number`, or inputType class
+     *   number or phone) ONLY together with one of the text signals above: the
+     *   numeric keyboard alone is not a signal, because a bare phone-number box is
+     *   numeric too.
+     *
+     * A bare focused text or numeric box with NO signal is never an OTP field.
+     */
+    private fun isOtpField(node: FieldNode): Boolean {
+        val hints = node.autofillHints
+        if (hints.any {
+                it.equals(HINT_SMS_OTP_CODE, ignoreCase = true) ||
+                    it.equals(HINT_ONE_TIME_CODE, ignoreCase = true)
+            }
+        ) {
+            return true
+        }
+        if (node.htmlAutocomplete?.contains(OTP_AUTOCOMPLETE, ignoreCase = true) == true) {
+            return true
+        }
+        val textSignal = otpTextIsSignal(node)
+        if (!textSignal) return false
+        // The text signal exists; a text box carries it on its own, a numeric box
+        // only carries it WITH the signal (never alone).
+        return true
+    }
+
+    /**
+     * Phase 6E: does the idEntry or hint text of [node] carry an OTP signal?
+     * Whole-word `code` and `token` are matched by splitting the text on every
+     * non-letter run, so `my_code_box` and `verification-code-2` match while
+     * `zipcode`, `promocode`, `country_code` and `postcode` do not. Everything
+     * containing `zip`, `post`, `promo`, `coupon`, `country` or `area` is excluded
+     * outright (a zip code box named `areacode` must not match the word `code`).
+     */
+    private fun otpTextIsSignal(node: FieldNode): Boolean {
+        val idText = ((node.idEntry ?: "") + " " + (node.hint ?: "")).lowercase()
+        if (idText.isBlank()) return false
+        if (OTP_EXCLUDED_SUBSTRINGS.any { idText.contains(it) }) return false
+        if (OTP_ID_HINT_TOKENS.any { idText.contains(it) }) return true
+        return wordsOf(idText).any { it in OTP_ID_HINT_WHOLE_WORDS }
+    }
+
+    /** The letter runs of [text] (the whole-word tokens: split on non-letters). */
+    private fun wordsOf(text: String): List<String> =
+        text.split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
 
     /** The username-only signals (Phase 6C, the card's list). */
     private fun isUsernameOnlySignalField(node: FieldNode): Boolean {
