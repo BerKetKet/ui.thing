@@ -376,4 +376,190 @@ class FieldClassifierTest {
         )
         assertNull(fields?.usernameKey)
     }
+
+    // --- Phase 6E: the one-time-code (OTP) rule ---
+
+    @Test fun otpEachHintSignalOnItsOwn() {
+        // autofill hint smsOTPCode (the framework's AUTOFILL_HINT_SMS_OTP_CODE value,
+        // API 28) and the one-time-code hint string.
+        for (hint in listOf("smsOTPCode", "one-time-code")) {
+            assertEquals(
+                hint,
+                Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+                FieldClassifier.classify(listOf(node(0, focused = true, hints = listOf(hint)))),
+            )
+        }
+    }
+
+    @Test fun otpHtmlAutocompleteOneTimeCode() {
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(
+                listOf(node(0, focused = true, htmlAutocomplete = "one-time-code")),
+            ),
+        )
+        // A token inside a longer list still counts.
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(
+                listOf(node(0, focused = true, htmlAutocomplete = "section-otp one-time-code")),
+            ),
+        )
+    }
+
+    @Test fun otpIdEntryTokenSignals() {
+        for (id in listOf("otp", "2fa", "mfa", "totp", "verification", "authenticator")) {
+            assertEquals(
+                id,
+                Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+                FieldClassifier.classify(listOf(node(0, idEntry = "${id}_input", focused = true))),
+            )
+            assertEquals(
+                "$id hint",
+                Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+                FieldClassifier.classify(listOf(node(0, hint = "Your $id code", focused = true))),
+            )
+        }
+    }
+
+    @Test fun otpWholeWordCodeAndTokenSignals() {
+        // `code` and `token` as whole words (split on non-letters).
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(listOf(node(0, idEntry = "my_code_box", focused = true))),
+        )
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(listOf(node(0, idEntry = "verification-code-2", focused = true))),
+        )
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(listOf(node(0, idEntry = "token", focused = true))),
+        )
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(listOf(node(0, hint = "Enter the token", focused = true))),
+        )
+    }
+
+    @Test fun otpExcludedIdNamesNeverMatch() {
+        // The card's exclusions: never a signal for these.
+        for (id in listOf(
+            "zipcode", "promocode", "country_code", "postcode", "zip", "postal_code",
+            "promo", "coupon", "country", "area_code", "area",
+        )) {
+            assertNull(
+                id,
+                FieldClassifier.classify(listOf(node(0, idEntry = id, focused = true))),
+            )
+        }
+        // The exclusions win over the token words too: `area_code` contains the whole
+        // word `code` but is a phone-number box, not an OTP box.
+        assertNull(FieldClassifier.classify(listOf(node(0, idEntry = "areacode", focused = true))))
+        assertNull(FieldClassifier.classify(listOf(node(0, hint = "Promo code", focused = true))))
+    }
+
+    @Test fun otpExcludedSubstringsBeatTokenWords() {
+        // `post` excludes even with a strong OTP word present.
+        assertNull(FieldClassifier.classify(listOf(node(0, idEntry = "post_verification", focused = true))))
+        // `country` excludes even though `totp` appears inside "country".
+        assertNull(FieldClassifier.classify(listOf(node(0, idEntry = "country_totp_field", focused = true))))
+    }
+
+    @Test fun otpFocusedNumericFieldWithTextSignal() {
+        val number = FieldClassifier.INPUT_CLASS_NUMBER
+        // A numeric box only counts together with one of the text signals.
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(
+                listOf(node(0, inputType = number, idEntry = "otp", focused = true)),
+            ),
+        )
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(
+                listOf(node(0, inputType = number, hints = listOf("smsOTPCode"), focused = true)),
+            ),
+        )
+        // htmlType tel and number are the numeric web forms.
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(
+                listOf(node(0, inputType = 0, htmlType = "tel", idEntry = "verification", focused = true)),
+            ),
+        )
+        assertEquals(
+            Fields(usernameKey = null, passwordKey = null, otpKey = 0),
+            FieldClassifier.classify(
+                listOf(node(0, inputType = 0, htmlType = "number", hint = "2FA", focused = true)),
+            ),
+        )
+    }
+
+    @Test fun otpBareNumericOrPhoneBoxGivesNothing() {
+        val number = FieldClassifier.INPUT_CLASS_NUMBER
+        val phone = FieldClassifier.INPUT_CLASS_PHONE
+        // A focused numeric field with NO text signal is never an OTP field (the
+        // phone-number box rule).
+        assertNull(FieldClassifier.classify(listOf(node(0, inputType = number, focused = true))))
+        assertNull(FieldClassifier.classify(listOf(node(0, inputType = phone, focused = true))))
+        assertNull(
+            FieldClassifier.classify(listOf(node(0, inputType = 0, htmlType = "tel", focused = true))),
+        )
+        assertNull(
+            FieldClassifier.classify(listOf(node(0, inputType = 0, htmlType = "number", focused = true))),
+        )
+    }
+
+    @Test fun otpBareFocusedTextBoxGivesNothing() {
+        // A bare focused text box with no signal: never an OTP field (the search box
+        // rule holds for OTP too).
+        assertNull(FieldClassifier.classify(listOf(node(0, focused = true))))
+        assertNull(FieldClassifier.classify(listOf(node(0, focused = true, htmlType = "text"))))
+        assertNull(FieldClassifier.classify(listOf(node(0, idEntry = "search", focused = true))))
+    }
+
+    @Test fun otpUnfocusedOrInvisibleNeverYieldsOtp() {
+        // Same signals as the happy path, but not focused: no offer.
+        assertNull(FieldClassifier.classify(listOf(node(0, hints = listOf("smsOTPCode")))))
+        assertNull(FieldClassifier.classify(listOf(node(0, idEntry = "otp"))))
+        // Invisible even when focused: no offer (rule 4).
+        assertNull(
+            FieldClassifier.classify(
+                listOf(node(0, hints = listOf("one-time-code"), visible = false, focused = true)),
+            ),
+        )
+    }
+
+    @Test fun passwordPageNeverYieldsOtpKey() {
+        // A page with a password field NEVER yields an OTP key, even when a focused
+        // OTP box sits beside it: the password path stays exactly as it is.
+        val fields = FieldClassifier.classify(
+            listOf(
+                node(0, idEntry = "username", focused = false),
+                node(1, inputType = textPassword),
+                node(2, idEntry = "otp", focused = true),
+            ),
+        )
+        assertEquals(Fields(usernameKey = 0, passwordKey = 1), fields)
+        assertNull(fields?.otpKey)
+    }
+
+    @Test fun otpTwoCandidatesFocusedOneWins() {
+        val fields = FieldClassifier.classify(
+            listOf(
+                node(0, idEntry = "otp_first"), // signalled but NOT focused
+                node(1, idEntry = "otp_second", focused = true),
+            ),
+        )
+        assertEquals(Fields(usernameKey = null, passwordKey = null, otpKey = 1), fields)
+    }
+
+    @Test fun otpFieldKeyHasDefaultNullForOldCallers() {
+        // The default keeps the old two-argument constructor compiling and meaning
+        // "no OTP" (the card's compatibility rule).
+        val f = Fields(usernameKey = 0, passwordKey = 1)
+        assertNull(f.otpKey)
+        assertEquals(Fields(usernameKey = 0, passwordKey = 1, otpKey = null), f)
+    }
 }

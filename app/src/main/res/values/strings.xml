@@ -9,4 +9,7 @@
     <string name="autofill_saved">Saved to Digitalis</string>
     <string name="autofill_updated">Updated in Digitalis</string>
     <string name="autofill_nothing_to_save">Nothing to save</string>
+    <!-- Phase 6E: the fixed second line of an authenticator-code dataset row. A fixed
+         sentence, never the code itself. -->
+    <string name="autofill_otp_code">Authenticator code</string>
 </resources>
