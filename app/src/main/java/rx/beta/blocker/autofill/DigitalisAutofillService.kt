@@ -440,14 +440,11 @@ class DigitalisAutofillService : AutofillService() {
             // API 29+: postpone to the password page (the multi-page login).
             flags = flags or SaveInfo.FLAG_DELAY_SAVE
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            passwordId != null &&
-            fields.usernameKey != null
-        ) {
-            // A password page that FOLLOWS a username-only page keeps the delay too,
-            // so one flow ends in ONE dialog (the framework merges the contexts).
-            flags = flags or SaveInfo.FLAG_DELAY_SAVE
-        }
+        // Review fix (6D): the PASSWORD page carries NO delay flag. A delayed save is
+        // only shown when a LATER context is committed, so flagging an ordinary
+        // email+password page would postpone its dialog indefinitely. The username-only
+        // page above is the one that waits; the password page that follows commits and
+        // the framework hands onSaveRequest both contexts.
         if (flags != 0) builder.setFlags(flags)
         return builder.build()
     }
